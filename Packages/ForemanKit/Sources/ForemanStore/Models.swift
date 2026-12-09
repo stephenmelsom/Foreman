@@ -266,7 +266,8 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
     public var worktreeName: String?
     /// Directory the terminal started in.
     public var workingDirectory: String
-    /// Ghostty's stable terminal id, once the tab exists.
+    /// The launcher's terminal id, once the session exists: Ghostty's stable terminal id (a UUID), or the tmux
+    /// session name (`foreman-<feature id>`). The column keeps its original name.
     public var ghosttyTerminalId: String?
     /// The `--model` the session was started with. Nil: none was passed (claude's own default).
     public var model: String?

@@ -8,11 +8,15 @@ struct FeatureDetailView: View {
     let model: AppModel
     let detail: FeatureDetail
 
+    /// The tmux session's last lines, refreshed while it's shown; nil without a tmux session.
+    @State private var sessionOutput: String?
+
     private var feature: Feature { detail.feature }
     private var featureId: Int64 { feature.key }
 
     var body: some View {
         let isLive = model.isLive(featureId)
+        let hasPreview = model.hasSessionPreview(featureId)
         Form {
             if model.isStalled(feature) {
                 Section {
@@ -22,6 +26,20 @@ struct FeatureDetailView: View {
 
             Section {
                 DetailHeader(model: model, detail: detail, isLive: isLive, isQueued: model.isQueued(featureId))
+            }
+
+            if hasPreview, let sessionOutput {
+                Section {
+                    SessionPreview(output: sessionOutput)
+                } header: {
+                    HStack {
+                        Text(isLive ? "Session" : "Session (ended)")
+                        Spacer()
+                        Button("Show in Ghostty") { model.focus(featureId: featureId) }
+                            .buttonStyle(.link)
+                            .font(.callout)
+                    }
+                }
             }
 
             Section("Details") {
@@ -109,6 +127,24 @@ struct FeatureDetailView: View {
         .formStyle(.grouped)
         .navigationTitle(feature.title)
         .navigationSubtitle("#\(featureId) · \(detail.project.name)")
+        .task(id: PreviewKey(run: detail.runs.last?.id, hasPreview: hasPreview, isLive: isLive)) {
+            guard hasPreview else {
+                sessionOutput = nil
+                return
+            }
+            // Live: every 2 s. Ended: the dead pane doesn't change, so once.
+            repeat {
+                sessionOutput = await model.recentOutput(featureId: featureId, lines: SessionPreview.lines)
+                guard isLive else { return }
+                try? await Task.sleep(for: .seconds(2))
+            } while !Task.isCancelled
+        }
+    }
+
+    private struct PreviewKey: Equatable {
+        var run: Int64?
+        var hasPreview: Bool
+        var isLive: Bool
     }
 
     private var statusBinding: Binding<FeatureStatus> {
@@ -130,7 +166,27 @@ struct FeatureDetailView: View {
     }
 }
 
-/// Shown while the feature is stalled: in progress, but its session's terminal is gone.
+/// The last lines of a tmux session's screen, as text: wide lines scroll sideways rather than wrap.
+private struct SessionPreview: View {
+    static let lines = 16
+    let output: String
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            Text(output.isEmpty ? "(nothing on screen yet)" : output)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(output.isEmpty ? .secondary : .primary)
+                .textSelection(.enabled)
+                .fixedSize()
+                .padding(8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.contractBackground, in: .rect(cornerRadius: 8))
+        .accessibilityLabel("Session output")
+    }
+}
+
+/// Shown while the feature is stalled: in progress, but its session ended.
 private struct SessionEndedBanner: View {
     let model: AppModel
     let featureId: Int64
@@ -143,7 +199,7 @@ private struct SessionEndedBanner: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Session ended")
                     .font(.headline)
-                Text("This feature is still In Progress, but its terminal closed, so nothing is working on it.")
+                Text("This feature is still In Progress, but its session ended, so nothing is working on it.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
