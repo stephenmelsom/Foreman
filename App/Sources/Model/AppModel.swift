@@ -104,6 +104,8 @@ final class AppModel {
         self.store = store
         self.configuration = configuration
         coordinator = ExecutionCoordinator(store: store, launcher: launcher, prChecker: prChecker)
+        // Fakes never run claude, so Claude Code's workspace trust doesn't apply.
+        if configuration.useFakes { coordinator.trustCheck = { _ in true } }
         watcher = configuration.watchChanges ? try? ChangeWatcher(store: store) : nil
         if configuration.simulateLiveness { simulatedLiveIds = [] }
         reload()
@@ -448,6 +450,11 @@ final class AppModel {
 
     func focus(featureId: Int64) {
         run { try await $0.focus(featureId: featureId) }
+    }
+
+    /// Opens plain `claude` in the project's repo so the user can accept Claude Code's trust dialog.
+    func openTrustTab(projectId: Int64) {
+        run { try await $0.openTrustTab(projectId: projectId) }
     }
 
     func removeFromQueue(featureId: Int64) {

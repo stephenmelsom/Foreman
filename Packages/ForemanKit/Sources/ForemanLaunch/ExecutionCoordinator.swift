@@ -12,6 +12,8 @@ public enum CoordinatorError: Error, Sendable, Equatable, LocalizedError {
     case alreadyRunning(featureId: Int64)
     /// The feature is `done` or `dropped`: reopen it before executing it.
     case closed(featureId: Int64, status: FeatureStatus)
+    /// The project uses worktrees and Claude Code hasn't been trusted in its repo: `claude --worktree` would exit.
+    case untrustedWorkspace(path: String)
 
     public var errorDescription: String? {
         switch self {
@@ -21,6 +23,8 @@ public enum CoordinatorError: Error, Sendable, Equatable, LocalizedError {
             "Feature #\(id) is already running in Ghostty (or starting). Use Focus to bring its terminal forward."
         case .closed(let id, let status):
             "Feature #\(id) is \(status.title.lowercased()). Move it back to Ready before executing it."
+        case .untrustedWorkspace(let path):
+            "Claude Code hasn't been trusted in \(path) yet, and --worktree sessions need that. Use the project's \"Trust in Claude Code…\" action (or run claude there once and accept the trust dialog), then Execute again."
         }
     }
 }
@@ -51,6 +55,8 @@ public final class ExecutionCoordinator {
     /// Features whose Execute or Resume is in progress (run recorded, tab not open yet). They hold their project's
     /// slots, can't be started again, and the queue doesn't drain while any exist. The UI may show "Starting…".
     public private(set) var starting: Set<Int64> = []
+    /// Whether Claude Code trusts a repo (`ClaudeTrust.isTrusted`); replaceable for tests.
+    public var trustCheck: @Sendable (String) -> Bool = { ClaudeTrust.isTrusted($0) }
     /// Bumped whenever a launch opens terminals, so a liveness poll that began before can tell it is stale.
     private var launchGeneration = 0
 
@@ -102,12 +108,37 @@ public final class ExecutionCoordinator {
         let all = try allFeatures()
         let projects = Dictionary(try store.projects().map { ($0.id ?? 0, $0) }, uniquingKeysWith: { a, _ in a })
         let live = Set(latestRuns.keys.filter { isLive(featureId: $0) }).union(starting)
-        return BatchPlanner.plan(
-            features: featureIds.compactMap { all[$0] },
+        let untrusted = untrustedProjects(projects.values)
+        let wanted = featureIds.compactMap { all[$0] }
+        var plan = BatchPlanner.plan(
+            features: wanted.filter { !untrusted.contains($0.projectId) },
             projects: projects,
             liveCountByProject: liveCountByProject(features: all),
             liveFeatureIds: live,
             queuedFeatureIds: Set(queue))
+        for feature in wanted where untrusted.contains(feature.projectId) {
+            plan.skipped.append(.init(feature: feature, reason: .untrustedWorkspace))
+        }
+        for id in untrusted.sorted() {
+            guard let project = projects[id], wanted.contains(where: { $0.projectId == id }) else { continue }
+            plan.warnings.append(CoordinatorError.untrustedWorkspace(path: project.repoPath).errorDescription ?? "")
+        }
+        return plan
+    }
+
+    /// Projects whose sessions would use `--worktree` in a repo Claude Code doesn't trust yet.
+    private func untrustedProjects(_ projects: some Sequence<Project>) -> Set<Int64> {
+        Set(projects.filter { $0.useWorktree && !trustCheck($0.repoPath) }.compactMap(\.id))
+    }
+
+    /// Opens a tab running plain `claude` (normal permissions) in the project's repo, so the user can accept
+    /// Claude Code's trust dialog there.
+    public func openTrustTab(projectId: Int64) async throws {
+        guard let project = try store.project(id: projectId) else { throw StoreError.noSuchProject(projectId) }
+        let spec = LaunchSpec(
+            featureId: 0, tabTitle: ClaudeCommand.sanitize("Trust \(project.name)"),
+            workingDirectory: project.repoPath, commandLine: "claude", environment: [:])
+        _ = try await launcher.open([spec], newWindow: false)
     }
 
     /// Starts `plan.toStart` (one new Ghostty window when there are two or more, else a tab) and queues `plan.toQueue`.
@@ -137,6 +168,9 @@ public final class ExecutionCoordinator {
         let id = feature.id ?? 0
         if starting.contains(id) || isLive(featureId: id) { throw CoordinatorError.alreadyRunning(featureId: id) }
         if feature.status.isClosed { throw CoordinatorError.closed(featureId: id, status: feature.status) }
+        if let project = try store.project(id: feature.projectId), project.useWorktree, !trustCheck(project.repoPath) {
+            throw CoordinatorError.untrustedWorkspace(path: project.repoPath)
+        }
     }
 
     /// Inserts a run per feature, marks idea/ready ones in progress, opens their tabs in one launcher call and stores
@@ -286,6 +320,11 @@ public final class ExecutionCoordinator {
                     feature.status != .review, !isLive(featureId: featureId)
                 else {
                     removeFromQueue(featureId: featureId)
+                    continue
+                }
+                if let project = projects[feature.projectId], project.useWorktree, !trustCheck(project.repoPath) {
+                    removeFromQueue(featureId: featureId)
+                    lastError = CoordinatorError.untrustedWorkspace(path: project.repoPath).errorDescription
                     continue
                 }
                 let cap = max(1, projects[feature.projectId]?.maxParallel ?? 1)

@@ -8,12 +8,15 @@ public enum SkipReason: Sendable, Hashable {
     case closed(FeatureStatus)
     /// Already waiting in the queue.
     case alreadyQueued
+    /// The project uses worktrees and Claude Code doesn't trust its repo yet.
+    case untrustedWorkspace
 
     public var description: String {
         switch self {
         case .alreadyRunning: "already running"
         case .closed(let status): "already \(status.title.lowercased())"
         case .alreadyQueued: "already queued"
+        case .untrustedWorkspace: "Claude Code doesn't trust this repo yet"
         }
     }
 }

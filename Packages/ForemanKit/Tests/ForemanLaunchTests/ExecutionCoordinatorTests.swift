@@ -13,6 +13,7 @@ import ForemanStore
     init() throws {
         temp = try TempStore()
         coordinator = ExecutionCoordinator(store: temp.store, launcher: launcher, prChecker: prs)
+        coordinator.trustCheck = { _ in true }
     }
 
     var store: FeatureStore { temp.store }

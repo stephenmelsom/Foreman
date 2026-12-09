@@ -29,6 +29,10 @@ struct SidebarView: View {
                             Button("Execute all Ready") {
                                 if let id = project.id { model.executeAllReady(projectId: id) }
                             }
+                            Button("Trust in Claude Code…") {
+                                if let id = project.id { model.openTrustTab(projectId: id) }
+                            }
+                            .help("Opens claude in this repo so you can accept its trust dialog, which --worktree sessions need.")
                             Divider()
                             Button("Remove…", role: .destructive) { projectToRemove = project }
                         }
