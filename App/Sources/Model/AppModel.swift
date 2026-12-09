@@ -222,8 +222,7 @@ final class AppModel {
 
     /// A session for the feature is open or being opened, so starting another would run two at once.
     private func hasSession(_ featureId: Int64) -> Bool {
-        // TODO(integrator): also check coordinator.starting
-        isLive(featureId)
+        isLive(featureId) || coordinator.isStarting(featureId: featureId)
     }
 
     /// Why Execute can't start the feature now, or nil if it can. One rule for every Execute entry point.
