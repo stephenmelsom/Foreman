@@ -81,6 +81,8 @@ public final class ForemanSession: Sendable {
             case "update_feature": return try updateFeature(args)
             case "add_note": return try addNote(args)
             case "add_project": return try addProject(args)
+            case "get_project": return try getProject(args)
+            case "update_project": return try updateProject(args)
             default: throw ToolError("Unknown tool \"\(name)\".")
             }
         } catch let error as ToolError {
@@ -218,6 +220,61 @@ public final class ForemanSession: Sendable {
         let name = given.isEmpty ? URL(fileURLWithPath: normalised).lastPathComponent : given
         let project = try store.addProject(Project(name: name, repoPath: normalised))
         return "Added project \"\(project.name)\" (id \(project.id ?? 0)):\n" + (try JSONOutput.pretty(project))
+    }
+
+    private func getProject(_ args: Arguments) throws -> String {
+        let project = try projectArgumentOrCurrent(args)
+        return try JSONOutput.pretty(project)
+    }
+
+    private func updateProject(_ args: Arguments) throws -> String {
+        var project = try projectArgumentOrCurrent(args)
+        var changed: [String] = []
+        if let name = try args.string("name")?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            guard !name.isEmpty else { throw ToolError("`name` must not be empty.") }
+            project.name = name
+            changed.append("name")
+        }
+        if let useWorktree = try args.bool("use_worktree") {
+            project.useWorktree = useWorktree
+            changed.append("use_worktree")
+        }
+        if let extra = try args.string("extra_claude_args") {
+            project.extraClaudeArgs = extra.trimmingCharacters(in: .whitespacesAndNewlines)
+            changed.append("extra_claude_args")
+        }
+        if let raw = try args.string("done_kind") {
+            guard let kind = DoneKind(rawValue: raw.trimmingCharacters(in: .whitespaces).lowercased()) else {
+                let valid = DoneKind.allCases.map(\.rawValue).joined(separator: ", ")
+                throw ToolError("`done_kind`: unknown kind \"\(raw)\". Valid kinds: \(valid).")
+            }
+            project.doneKind = kind
+            changed.append("done_kind")
+        }
+        if let checklist = try args.string("done_checklist") {
+            let trimmed = checklist.trimmingCharacters(in: .whitespacesAndNewlines)
+            project.doneChecklist = trimmed.isEmpty ? Project.defaultDoneChecklist : trimmed
+            changed.append("done_checklist")
+        }
+        if let cap = try args.int("max_parallel") {
+            guard (1...16).contains(cap) else { throw ToolError("`max_parallel` must be between 1 and 16.") }
+            project.maxParallel = Int(cap)
+            changed.append("max_parallel")
+        }
+        guard !changed.isEmpty else {
+            throw ToolError(
+                "Nothing to update: pass at least one of name, use_worktree, extra_claude_args, done_kind, done_checklist or max_parallel.")
+        }
+        try store.updateProject(project)
+        return "Updated project \"\(project.name)\" (\(changed.joined(separator: ", "))):\n" + (try JSONOutput.pretty(project))
+    }
+
+    /// The project named by `project`, or the current directory's.
+    private func projectArgumentOrCurrent(_ args: Arguments) throws -> Project {
+        if args.has("project") { return try resolveProject(args) }
+        if let current = try currentProject() { return current }
+        throw ToolError(
+            "The current directory (\(cwd)) isn't in a tracked project. Pass `project`, or track this repo with add_project.")
     }
 
     // MARK: - Argument resolution

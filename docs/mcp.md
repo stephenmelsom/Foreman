@@ -31,6 +31,8 @@ rejected.
 | `update_feature` | `id` (default env), `status`, `title`, `body`, `acceptance`, `priority`, `branch`, `pr_url`, `note` | The updated feature. Always enforces the done contract (see below). `note` is appended to the automatic status-change note; without a status change it is saved as a plain `note`. |
 | `add_note` | `id` (default env), `body` (required), `kind` (`note` (default), `progress`, `question`) | Confirmation with the note id and author. |
 | `add_project` | `repo_path` (default: the cwd), `name` (default: the repo folder's name) | The new project. The main checkout is recorded, even when the path is in a linked worktree. |
+| `get_project` | `project` (id or name; default: the cwd's project) | The project's settings: repo path, `use_worktree`, `extra_claude_args`, `done_kind`, `done_checklist`, `max_parallel`. |
+| `update_project` | `project` (default: the cwd's project), any of `name`, `use_worktree`, `extra_claude_args`, `done_kind` (`pr`/`commit`/`manual`), `done_checklist` (empty resets to the default), `max_parallel` (1–16) | The updated project. Only the fields passed change. |
 
 Statuses on the wire are the raw values `idea`, `ready`, `in_progress`, `review`, `done`, `dropped`.
 

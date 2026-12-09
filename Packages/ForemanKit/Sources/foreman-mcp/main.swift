@@ -8,7 +8,7 @@ import Synchronization
 // foreman-mcp context    prints the briefing for $FOREMAN_FEATURE_ID (nothing without it); the SessionStart hook
 //                        runs `context --hook`, which wraps it as the hook's JSON output.
 
-let version = "0.1.0"
+let version = "0.2.0"
 let env = ProcessInfo.processInfo.environment
 let arguments = Array(CommandLine.arguments.dropFirst())
 

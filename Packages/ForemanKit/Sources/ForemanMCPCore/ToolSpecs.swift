@@ -128,5 +128,33 @@ extension ForemanSession {
                     "string", "Path inside the repo; its main checkout is recorded. Defaults to the current directory."),
                 "name": prop("string", "Display name. Defaults to the repo folder's name."),
             ]),
+        ToolSpec(
+            name: "get_project",
+            description:
+                "A project's settings: repo path, worktree use, extra claude args, definition of done (done_kind + done_checklist) and parallel cap.",
+            properties: [
+                "project": prop("string", "Project id or name. Defaults to the current repo's project.")
+            ]),
+        ToolSpec(
+            name: "update_project",
+            description: """
+                Change a project's settings. Every session Foreman starts on this project is told done_checklist as its \
+                definition of done, so write it for this repo: its test/CI commands, PR conventions and base branch. \
+                Only the fields passed change.
+                """,
+            properties: [
+                "project": prop("string", "Project id or name. Defaults to the current repo's project."),
+                "name": prop("string", "Display name."),
+                "use_worktree": prop(
+                    "boolean", "Execute passes `--worktree feat-<id>-<slug>` to claude, so each feature gets its own worktree."),
+                "extra_claude_args": prop(
+                    "string", "Extra arguments for every claude launch, as typed in a shell (e.g. `--model opus`). Empty clears them."),
+                "done_kind": enumProp(
+                    DoneKind.allCases.map(\.rawValue),
+                    "pr: review needs an http(s) pr_url and done needs the PR merged. commit: review needs a branch. manual: no checks."),
+                "done_checklist": prop(
+                    "string", "Markdown checklist quoted to every session as its definition of done. Empty resets to Foreman's default."),
+                "max_parallel": prop("integer", "Most sessions bulk Execute runs at once for this project (1-16)."),
+            ]),
     ]
 }

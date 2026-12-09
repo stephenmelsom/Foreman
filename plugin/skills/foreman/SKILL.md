@@ -1,6 +1,6 @@
 ---
 name: foreman
-description: How to work with Foreman, the local feature tracker, through the foreman MCP tools (list_projects, list_features, get_feature, create_feature, update_feature, add_note, add_project). Use it whenever a session was started on a Foreman feature ($FOREMAN_FEATURE_ID is set, or a "Foreman feature #N" briefing is in context), when the user mentions Foreman, a feature id, the backlog, or asks to file, track, list or update features, and when you find out-of-scope work worth recording while working in a repo Foreman tracks.
+description: How to work with Foreman, the local feature tracker, through the foreman MCP tools (list_projects, list_features, get_feature, create_feature, update_feature, add_note, add_project, get_project, update_project). Use it whenever a session was started on a Foreman feature ($FOREMAN_FEATURE_ID is set, or a "Foreman feature #N" briefing is in context), when the user mentions Foreman, a feature id, the backlog, or asks to file, track, list or update features, and when you find out-of-scope work worth recording while working in a repo Foreman tracks.
 ---
 
 # Foreman
@@ -91,7 +91,7 @@ Mention the new feature's id in a note on the current feature if it is related.
 
 Ordinary sessions (no `FOREMAN_FEATURE_ID`) can file features too: when the user says "add that to the backlog",
 "file a feature" or "track this in Foreman", call `create_feature` for the current repo. If the repo isn't tracked,
-`create_feature` says so; offer to track it with `add_project` (it records the main checkout, even from a
+`create_feature` says so; offer to set the repo up with the `setup` skill (`/foreman:setup`), or track it with `add_project` (it records the main checkout, even from a
 worktree).
 
 ## Tool summary
@@ -105,5 +105,6 @@ worktree).
 | `update_feature` | change status, fields, `branch`, `pr_url`; `note` explains the change |
 | `add_note` | log `progress`, ask a `question`, or leave a `note` |
 | `add_project` | start tracking a repo |
+| `get_project` / `update_project` | a project's settings: definition of done, worktrees, parallel cap. To set a repo up properly, use the `setup` skill (`/foreman:setup`) |
 
 Statuses on the wire: `idea`, `ready`, `in_progress`, `review`, `done`, `dropped`.
