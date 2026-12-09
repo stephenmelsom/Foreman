@@ -352,6 +352,9 @@ private struct BranchAndPRRows: View {
                             .foregroundStyle(Theme.color(for: state))
                             .background(Theme.color(for: state).opacity(0.15), in: .capsule)
                     }
+                    if feature.prState != .merged {
+                        PRSignalBadges(signals: feature.prSignals)
+                    }
                 }
             } else {
                 Text("None").foregroundStyle(.secondary)

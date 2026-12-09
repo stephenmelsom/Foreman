@@ -2,8 +2,28 @@ import Foundation
 import ForemanStore
 
 public protocol PRStatusChecker: Sendable {
-    /// The PR's state, via `gh pr view <url> --json state`.
-    func state(of prUrl: String) async throws -> PRState
+    /// The PR's state, checks and review decision, via `gh pr view <url> --json state,statusCheckRollup,reviewDecision`.
+    func status(of prUrl: String) async throws -> PRStatus
+}
+
+/// What one look at a pull request found.
+public struct PRStatus: Sendable, Hashable {
+    public var state: PRState
+    /// The checks rollup and the review decision.
+    public var signals: PRSignals
+    /// The names of the checks that failed (`Workflow / job` for Actions, the context for commit statuses), in `gh`'s
+    /// order. Empty unless `signals.checks` is `.failing`.
+    public var failingChecks: [String]
+
+    public init(state: PRState, signals: PRSignals = PRSignals(), failingChecks: [String] = []) {
+        self.state = state
+        self.signals = signals
+        self.failingChecks = failingChecks
+    }
+
+    public init(state: PRState, checks: PRCheckState?, reviewDecision: PRReviewDecision? = nil, failingChecks: [String] = []) {
+        self.init(state: state, signals: PRSignals(checks: checks, reviewDecision: reviewDecision), failingChecks: failingChecks)
+    }
 }
 
 /// What a finished process printed.
@@ -21,7 +41,7 @@ public struct ProcessOutput: Sendable, Hashable {
 public enum PRCheckError: Error, Sendable, Equatable, LocalizedError {
     /// `gh` exited non-zero (not installed, not logged in, no such PR…).
     case ghFailed(url: String, status: Int32, message: String)
-    /// `gh` printed something that isn't `{"state": "OPEN|MERGED|CLOSED"}`.
+    /// `gh` printed something that isn't `{"state": "OPEN|MERGED|CLOSED", …}`.
     case unexpectedOutput(url: String, output: String)
 
     public var errorDescription: String? {
@@ -51,7 +71,7 @@ public struct GitHubCLIStatusChecker: PRStatusChecker {
         self.runShell = runShell
     }
 
-    public func state(of prUrl: String) async throws -> PRState {
+    public func status(of prUrl: String) async throws -> PRStatus {
         let output = try await runShell(Self.commandLine(prUrl: prUrl))
         guard output.status == 0 else {
             throw PRCheckError.ghFailed(url: prUrl, status: output.status, message: output.stderr)
@@ -59,23 +79,42 @@ public struct GitHubCLIStatusChecker: PRStatusChecker {
         return try Self.parse(output.stdout, url: prUrl)
     }
 
-    /// `gh pr view '<url>' --json state`.
+    /// `gh pr view '<url>' --json state,statusCheckRollup,reviewDecision`.
     public static func commandLine(prUrl: String) -> String {
-        "gh pr view \(ClaudeCommand.shellQuote(prUrl)) --json state"
+        "gh pr view \(ClaudeCommand.shellQuote(prUrl)) --json state,statusCheckRollup,reviewDecision"
     }
 
-    /// Reads `{"state":"MERGED"}` (a login shell may print other lines first, so the last JSON line wins).
-    public static func parse(_ stdout: String, url: String) throws(PRCheckError) -> PRState {
-        struct Reply: Decodable { var state: String }
-        let lines = stdout.split(whereSeparator: \.isNewline).reversed()
-        for line in lines where line.trimmingCharacters(in: .whitespaces).hasPrefix("{") {
-            if let reply = try? JSONDecoder().decode(Reply.self, from: Data(line.utf8)),
+    /// Reads `gh`'s JSON: all of stdout, or else (a login shell may print other lines first) the last line that parses.
+    public static func parse(_ stdout: String, url: String) throws(PRCheckError) -> PRStatus {
+        let lines = stdout.split(whereSeparator: \.isNewline).reversed().map(Substring.init)
+        for candidate in [Substring(stdout)] + lines where candidate.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{") {
+            if let reply = try? JSONDecoder().decode(Reply.self, from: Data(candidate.utf8)),
                 let state = PRState(rawValue: reply.state.lowercased())
             {
-                return state
+                return reply.status(state: state)
             }
         }
         throw .unexpectedOutput(url: url, output: stdout)
+    }
+
+    /// `gh pr view --json state,statusCheckRollup,reviewDecision`. Checks are counted the way the merge confirmation
+    /// counts them (`GitHubCLIMerger.checks`).
+    struct Reply: Decodable {
+        var state: String
+        var statusCheckRollup: [GitHubCLIMerger.RollupCheck]?
+        /// `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or empty.
+        var reviewDecision: String?
+
+        func status(state: PRState) -> PRStatus {
+            let rollup = statusCheckRollup ?? []
+            let checks = GitHubCLIMerger.checks(rollup)
+            var failing: [String] = []
+            for check in rollup where GitHubCLIMerger.outcome(check) == .failed && !failing.contains(check.qualifiedName) {
+                failing.append(check.qualifiedName)
+            }
+            let review = reviewDecision.flatMap { PRReviewDecision(rawValue: $0.uppercased()) }
+            return PRStatus(state: state, checks: checks.rollup, reviewDecision: review, failingChecks: failing)
+        }
     }
 
     /// How long one `gh` call may take before it's stopped (`ProcessTimedOut`).

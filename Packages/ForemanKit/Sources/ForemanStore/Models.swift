@@ -71,6 +71,43 @@ public enum MergeMethod: String, Codable, Sendable, CaseIterable, Hashable {
     public var flag: String { "--\(rawValue)" }
 }
 
+/// The rollup of a pull request's CI checks (check runs and commit statuses), as a PR refresh saw it.
+public enum PRCheckState: String, Codable, Sendable, CaseIterable, Hashable {
+    /// Some are still queued or running, and none has failed.
+    case pending
+    /// All finished, none failed (skipped and neutral count as passing).
+    case passing
+    /// At least one failed, errored, was cancelled or timed out.
+    case failing
+}
+
+/// The PR's review decision (`gh pr view --json reviewDecision`). Nil when the repo requires no reviews.
+public enum PRReviewDecision: String, Sendable, Hashable, Codable {
+    case approved = "APPROVED"
+    case changesRequested = "CHANGES_REQUESTED"
+    case reviewRequired = "REVIEW_REQUIRED"
+
+    public var title: String {
+        switch self {
+        case .approved: "Approved"
+        case .changesRequested: "Changes requested"
+        case .reviewRequired: "Review required"
+        }
+    }
+}
+
+/// What a PR refresh learns besides open/merged/closed: its checks rollup and review decision. Nil fields: no checks,
+/// or no decision.
+public struct PRSignals: Sendable, Hashable {
+    public var checks: PRCheckState?
+    public var reviewDecision: PRReviewDecision?
+
+    public init(checks: PRCheckState? = nil, reviewDecision: PRReviewDecision? = nil) {
+        self.checks = checks
+        self.reviewDecision = reviewDecision
+    }
+}
+
 public enum NoteKind: String, Codable, Sendable, CaseIterable, Hashable {
     /// Free-form note.
     case note
@@ -108,6 +145,9 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var mergeMethod: MergeMethod?
     /// Merge from Foreman: whether "delete the branch" starts on (`gh pr merge --delete-branch`).
     public var mergeDeletesBranch: Bool
+    /// When a feature in review sees its PR's checks turn failing or changes requested, send it back to In Progress
+    /// with that as the reason (instead of only noting it).
+    public var sendBackOnFailure: Bool
     public var createdAt: Date
 
     public static let defaultDoneChecklist = """
@@ -132,6 +172,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         deleteMergedBranch: Bool = false,
         mergeMethod: MergeMethod? = nil,
         mergeDeletesBranch: Bool = false,
+        sendBackOnFailure: Bool = false,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -148,6 +189,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         self.deleteMergedBranch = deleteMergedBranch
         self.mergeMethod = mergeMethod
         self.mergeDeletesBranch = mergeDeletesBranch
+        self.sendBackOnFailure = sendBackOnFailure
         self.createdAt = createdAt
     }
 
@@ -163,6 +205,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         case deleteMergedBranch = "delete_merged_branch"
         case mergeMethod = "merge_method"
         case mergeDeletesBranch = "merge_deletes_branch"
+        case sendBackOnFailure = "send_back_on_failure"
         case createdAt = "created_at"
     }
 }
@@ -181,6 +224,10 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
     public var branch: String?
     public var prUrl: String?
     public var prState: PRState?
+    /// The PR's CI checks rollup, as of the last PR refresh. Nil: not checked yet, or the PR has no checks.
+    public var prChecks: PRCheckState?
+    /// The PR's review decision, as of the last PR refresh. Nil: none (or not checked yet).
+    public var prReviewDecision: PRReviewDecision?
     /// The `--model` for this feature's sessions, overriding the project's (and a bulk Execute's). Nil: no override.
     public var model: String?
     /// The `--effort` for this feature's sessions, overriding the project's (and a bulk Execute's). Nil: no override.
@@ -201,6 +248,8 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         branch: String? = nil,
         prUrl: String? = nil,
         prState: PRState? = nil,
+        prChecks: PRCheckState? = nil,
+        prReviewDecision: PRReviewDecision? = nil,
         model: String? = nil,
         effort: ClaudeEffort? = nil,
         createdBy: String = "user",
@@ -217,6 +266,8 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         self.branch = branch
         self.prUrl = prUrl
         self.prState = prState
+        self.prChecks = prChecks
+        self.prReviewDecision = prReviewDecision
         self.model = model
         self.effort = effort
         self.createdBy = createdBy
@@ -242,6 +293,9 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         return out.isEmpty ? "feature" : out
     }
 
+    /// The PR's checks rollup and review decision.
+    public var prSignals: PRSignals { PRSignals(checks: prChecks, reviewDecision: prReviewDecision) }
+
     /// The worktree / branch name Execute uses: `feat-<id>-<slug>`.
     public var worktreeName: String { "feat-\(id ?? 0)-\(slug)" }
 
@@ -251,6 +305,8 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         case title, body, acceptance, status, priority, branch, model, effort
         case prUrl = "pr_url"
         case prState = "pr_state"
+        case prChecks = "pr_checks"
+        case prReviewDecision = "pr_review_decision"
         case createdBy = "created_by"
         case createdAt = "created_at"
         case updatedAt = "updated_at"

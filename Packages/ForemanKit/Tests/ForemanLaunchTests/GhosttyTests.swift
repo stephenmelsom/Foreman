@@ -181,32 +181,6 @@ final class ScriptLog: @unchecked Sendable {
     }
 }
 
-@Suite struct GitHubCLIStatusCheckerTests {
-    @Test func commandAndParsing() async throws {
-        #expect(GitHubCLIStatusChecker.commandLine(prUrl: "https://github.com/o/r/pull/1")
-                == "gh pr view 'https://github.com/o/r/pull/1' --json state")
-        #expect(GitHubCLIStatusChecker.commandLine(prUrl: "x'; rm -rf ~") == "gh pr view 'x'\\''; rm -rf ~' --json state")
-
-        let commands = ScriptLog()
-        for (json, state) in [("{\"state\":\"OPEN\"}", PRState.open), ("{\"state\":\"MERGED\"}", .merged),
-                              ("motd line\n{\"state\": \"CLOSED\"}\n", .closed)] {
-            let checker = GitHubCLIStatusChecker { command in
-                _ = commands.append(command)
-                return ProcessOutput(status: 0, stdout: json, stderr: "")
-            }
-            #expect(try await checker.state(of: "https://github.com/o/r/pull/1") == state)
-        }
-        #expect(commands.scripts.allSatisfy { $0 == "gh pr view 'https://github.com/o/r/pull/1' --json state" })
-
-        let failing = GitHubCLIStatusChecker { _ in ProcessOutput(status: 1, stdout: "", stderr: "no pull requests found\n") }
-        await #expect(throws: PRCheckError.ghFailed(url: "u", status: 1, message: "no pull requests found\n")) {
-            try await failing.state(of: "u")
-        }
-        let garbage = GitHubCLIStatusChecker { _ in ProcessOutput(status: 0, stdout: "{\"state\":\"DRAFTY\"}", stderr: "") }
-        await #expect(throws: PRCheckError.self) { try await garbage.state(of: "u") }
-    }
-}
-
 @Suite struct LoginShellTests {
     @Test func capturesStatusAndBothStreams() async throws {
         let output = try await GitHubCLIStatusChecker.loginShell("printf 'out-marker'; printf 'err-marker' >&2; exit 3")

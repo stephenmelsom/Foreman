@@ -45,6 +45,10 @@ struct ProjectSettingsSheet: View {
                         .help("Uncommitted changes keep it, and so does an open session until its terminal closes.")
                     Toggle("Delete the local branch too, when merged", isOn: $project.deleteMergedBranch)
                         .help("Applies to every worktree cleanup. git branch -d still refuses a branch it can't see merged.")
+                    Toggle("Send back when checks fail or changes are requested", isOn: $project.sendBackOnFailure)
+                        .help(
+                            "A feature in review moves back to In Progress, with the failing checks as the reason. "
+                                + "Off: Foreman only adds a note.")
                     let global = model.settingLayers(feature: nil, projectId: nil)
                     LabeledContent("Model") {
                         ModelField(

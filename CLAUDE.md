@@ -20,7 +20,9 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
       (tabs, and the viewer); `RoutingLauncher` sends new sessions to the one Settings pick and everything else by
       terminal id (`foreman-<id>` is tmux, a UUID is Ghostty).
     - `BatchPlanner` decides what a bulk Execute starts, queues or skips.
-    - `GitHubCLIStatusChecker` (`PRStatusChecker`) reads PR state through `gh`.
+    - `GitHubCLIStatusChecker` (`PRStatusChecker`) reads PR state, checks rollup and review decision through `gh`
+      (counting checks with `GitHubCLIMerger.checks`). `ExecutionCoordinator.refreshPRStates` stores them on the
+      feature and notes a transition to failing checks or changes requested once.
     - `GitHubCLIMerger` (`PRMerger`) reads what a merge confirmation shows and runs `gh pr merge`, always with
       `--match-head-commit`. Merging is user-only: the app's Merge sheet calls `ExecutionCoordinator.prepareMerge` /
       `merge`; the MCP server has no merge tool, and must never get one. Its `gh` parsing is tested against

@@ -142,6 +142,9 @@ struct FeatureRow: View {
                 .foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
+            if feature.status == .review, feature.prUrl != nil {
+                PRSignalBadges(signals: feature.prSignals, compact: true)
+            }
             if isLive { TagBadge.live }
             if isQueued { TagBadge.queued }
             if isStalled {

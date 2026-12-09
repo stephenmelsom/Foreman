@@ -27,21 +27,6 @@ public enum PRMergeStateStatus: String, Sendable, Hashable, Codable {
     case unstable = "UNSTABLE"
 }
 
-/// The PR's review decision (`gh pr view --json reviewDecision`). Nil when the repo requires no reviews.
-public enum PRReviewDecision: String, Sendable, Hashable, Codable {
-    case approved = "APPROVED"
-    case changesRequested = "CHANGES_REQUESTED"
-    case reviewRequired = "REVIEW_REQUIRED"
-
-    public var title: String {
-        switch self {
-        case .approved: "Approved"
-        case .changesRequested: "Changes requested"
-        case .reviewRequired: "Review required"
-        }
-    }
-}
-
 /// The checks of the PR's head commit, counted (`statusCheckRollup`).
 public struct PRChecks: Sendable, Hashable {
     public var passed: Int
@@ -67,6 +52,16 @@ public struct PRChecks: Sendable, Hashable {
         if failed > 0 { return .failing }
         if pending > 0 { return .pending }
         return .passing
+    }
+
+    /// `state` as a feature stores it (`Feature.prChecks`): nil without checks.
+    public var rollup: PRCheckState? {
+        switch state {
+        case .none: nil
+        case .passing: .passing
+        case .pending: .pending
+        case .failing: .failing
+        }
     }
 
     public var summary: String {
@@ -416,18 +411,8 @@ public struct GitHubCLIMerger: PRMerger {
         var mergeable: String?
         var mergeStateStatus: String?
         var reviewDecision: String?
-        var statusCheckRollup: [Check]?
+        var statusCheckRollup: [RollupCheck]?
         var autoMergeRequest: AutoMerge?
-
-        struct Check: Decodable {
-            /// `CheckRun` (status + conclusion) or `StatusContext` (state).
-            var __typename: String?
-            var name: String?
-            var context: String?
-            var status: String?
-            var conclusion: String?
-            var state: String?
-        }
 
         struct AutoMerge: Decodable {
             var mergeMethod: String?
@@ -462,7 +447,26 @@ public struct GitHubCLIMerger: PRMerger {
             })
     }
 
-    private static func checks(_ rollup: [ViewReply.Check]) -> PRChecks {
+    /// One entry of `statusCheckRollup`: a `CheckRun` (status + conclusion) or a `StatusContext` (state).
+    struct RollupCheck: Decodable {
+        var __typename: String?
+        var name: String?
+        /// CheckRun: its workflow's name (empty for checks that aren't GitHub Actions).
+        var workflowName: String?
+        var context: String?
+        var status: String?
+        var conclusion: String?
+        var state: String?
+
+        /// `Workflow / job` as GitHub shows it, else the bare name, else the status context.
+        var qualifiedName: String {
+            let job = name ?? context ?? "check"
+            guard name != nil, let workflowName, !workflowName.isEmpty else { return job }
+            return "\(workflowName) / \(job)"
+        }
+    }
+
+    static func checks(_ rollup: [RollupCheck]) -> PRChecks {
         var checks = PRChecks()
         for check in rollup {
             let name = check.name ?? check.context ?? "check"
@@ -477,9 +481,9 @@ public struct GitHubCLIMerger: PRMerger {
         return checks
     }
 
-    private enum CheckOutcome { case passed, pending, failed }
+    enum CheckOutcome { case passed, pending, failed }
 
-    private static func outcome(_ check: ViewReply.Check) -> CheckOutcome {
+    static func outcome(_ check: RollupCheck) -> CheckOutcome {
         if check.__typename == "StatusContext" || (check.status == nil && check.state != nil) {
             switch (check.state ?? "").uppercased() {
             case "SUCCESS": return .passed

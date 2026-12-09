@@ -484,10 +484,15 @@ public final class ExecutionCoordinator {
         }
     }
 
-    /// For features in `review` with a `prUrl`: records `prState`, moves merged ones to `done`, notes closed ones.
+    /// For features in `review` with a `prUrl`: records the PR's state, checks rollup and review decision, moves merged
+    /// ones to `done` and notes closed ones.
     ///
-    /// `gh` is slow, so every write is guarded: it only happens if the feature is still in review with the PR URL that
-    /// was checked. A feature that changed meanwhile is skipped silently.
+    /// When an open PR's checks turn failing, or a reviewer requests changes, it writes one `foreman` note naming the
+    /// failing checks, or, if the project has `sendBackOnFailure`, sends the feature back to In Progress with that as
+    /// the reason. Only a transition does that: a poll that finds the same state writes nothing.
+    ///
+    /// `gh` is slow, so every write is guarded: it only happens if the feature is still in review with the PR URL and
+    /// PR fields that were checked. A feature that changed meanwhile is skipped silently.
     public func refreshPRStates() async {
         let reviewing: [Feature]
         do {
@@ -522,37 +527,72 @@ public final class ExecutionCoordinator {
         guard let id = feature.id, let checked = feature.prUrl else { return }
         let url = checked.trimmingCharacters(in: .whitespaces)
         guard !url.isEmpty else { return }
-        let unchanged: @Sendable (Feature) -> Bool = { $0.status == .review && $0.prUrl == checked }
+        let seenState = feature.prState
+        let seenSignals = feature.prSignals
+        let unchanged: @Sendable (Feature) -> Bool = {
+            $0.status == .review && $0.prUrl == checked && $0.prState == seenState && $0.prSignals == seenSignals
+        }
         do {
-            let state = try await prChecker.state(of: url)
-            if state != .open { pendingMerges[id] = nil }
-            guard state != feature.prState else { return }
-            switch state {
+            let status = try await prChecker.status(of: url)
+            if status.state != .open { pendingMerges[id] = nil }
+            guard status.state != seenState || status.signals != seenSignals else { return }
+            switch status.state {
             case .merged:
                 do {
                     try store.updateFeature(
-                        id: id, FeatureChange(status: .done, prState: .merged, statusNote: "pull request merged"),
+                        id: id,
+                        FeatureChange(
+                            status: .done, prState: .merged, prSignals: status.signals, statusNote: "pull request merged"),
                         author: Self.author, onlyIf: unchanged)
                     await cleanUpAfterMerge(featureId: id)
                 } catch let violation as DoneContractViolation {
                     // The project's contract wants more than a PR (e.g. a branch): record the state only.
-                    try store.updateFeature(id: id, FeatureChange(prState: .merged), author: Self.author, onlyIf: unchanged)
+                    try store.updateFeature(
+                        id: id, FeatureChange(prState: .merged, prSignals: status.signals), author: Self.author,
+                        onlyIf: unchanged)
                     lastError = "#\(id) was merged but can't move to Done: \(violation.localizedDescription)"
                 }
             case .closed:
-                try store.updateFeature(id: id, FeatureChange(prState: .closed), author: Self.author, onlyIf: unchanged)
-                try store.addNote(
-                    featureId: id, author: Self.author, kind: .note,
-                    body: "The pull request was closed without merging: \(url)")
+                try store.updateFeature(
+                    id: id,
+                    FeatureChange(
+                        prState: .closed, prSignals: status.signals,
+                        statusNote: seenState == .closed ? nil : "The pull request was closed without merging: \(url)"),
+                    author: Self.author, onlyIf: unchanged)
             case .open:
-                try store.updateFeature(id: id, FeatureChange(prState: .open), author: Self.author, onlyIf: unchanged)
+                var change = FeatureChange(prState: .open, prSignals: status.signals)
+                if let problem = Self.reviewProblem(was: seenSignals, now: status) {
+                    if try store.project(id: feature.projectId)?.sendBackOnFailure == true {
+                        change.status = .inProgress
+                        change.statusNote = "changes requested: \(problem)"
+                    } else {
+                        change.statusNote = "\(problem) (\(url))"
+                    }
+                }
+                try store.updateFeature(id: id, change, author: Self.author, onlyIf: unchanged)
             }
         } catch StoreError.precondition {
-            // Changed since it was read (moved out of review, or a new PR URL): the next refresh sees the new state.
+            // Changed since it was read (moved out of review, a new PR URL, or another refresh wrote first): the next
+            // refresh sees the new state.
             return
         } catch {
             lastError = "#\(id): \(error.localizedDescription)"
         }
+    }
+
+    /// What newly went wrong on an open PR, for a note (or a Send Back reason): checks that turned failing (named), and
+    /// a review that turned to changes requested. Nil when neither transition happened.
+    nonisolated static func reviewProblem(was old: PRSignals, now status: PRStatus) -> String? {
+        var parts: [String] = []
+        if status.signals.checks == .failing, old.checks != .failing {
+            parts.append(
+                status.failingChecks.isEmpty
+                    ? "CI checks failing" : "CI checks failing: \(status.failingChecks.joined(separator: ", "))")
+        }
+        if status.signals.reviewDecision == .changesRequested, old.reviewDecision != .changesRequested {
+            parts.append("a reviewer requested changes")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: "; ")
     }
 
     /// Checks the PRs waiting on GitHub after a merge from the app (`pendingMerges`), so they reach `done` soon after

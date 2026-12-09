@@ -105,21 +105,22 @@ actor FakeLauncher: TerminalLauncher {
 }
 
 actor FakePRChecker: PRStatusChecker {
-    var states: [String: PRState] = [:]
+    var statuses: [String: PRStatus] = [:]
     private(set) var asked: [String] = []
     /// Runs while `gh` "is working", before the answer comes back.
     var whileAsking: (@Sendable (String) async throws -> Void)?
 
-    func set(_ url: String, _ state: PRState) { states[url] = state }
+    func set(_ url: String, _ state: PRState) { statuses[url] = PRStatus(state: state) }
+    func set(_ url: String, _ status: PRStatus) { statuses[url] = status }
     func setWhileAsking(_ body: (@Sendable (String) async throws -> Void)?) { whileAsking = body }
 
-    func state(of prUrl: String) async throws -> PRState {
+    func status(of prUrl: String) async throws -> PRStatus {
         asked.append(prUrl)
         try await whileAsking?(prUrl)
-        guard let state = states[prUrl] else {
+        guard let status = statuses[prUrl] else {
             throw PRCheckError.ghFailed(url: prUrl, status: 1, message: "no pull requests found")
         }
-        return state
+        return status
     }
 }
 
