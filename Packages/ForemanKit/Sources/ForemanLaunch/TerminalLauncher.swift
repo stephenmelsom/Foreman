@@ -24,7 +24,7 @@ public protocol TerminalLauncher: Sendable {
 }
 
 public enum LaunchError: Error, Sendable, Equatable, LocalizedError {
-    /// AppleScript failed: the message and error number from `NSAppleScript`.
+    /// AppleScript failed: the message and error number osascript reported (-1712 when it timed out).
     case script(message: String, code: Int)
     /// macOS refused Apple Events to Ghostty (System Settings ▸ Privacy & Security ▸ Automation).
     case notAuthorized

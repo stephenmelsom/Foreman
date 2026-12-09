@@ -41,8 +41,9 @@ public struct GitHubCLIStatusChecker: PRStatusChecker {
 
     private let runShell: ShellRunner
 
-    public init() {
-        self.runShell = Self.loginShell
+    /// Runs `gh` through the login shell; a call taking longer than `timeout` is stopped and throws.
+    public init(timeout: Duration = GitHubCLIStatusChecker.defaultTimeout) {
+        self.runShell = { command in try await Self.loginShell(command, timeout: timeout) }
     }
 
     /// With a custom runner (tests).
@@ -77,41 +78,17 @@ public struct GitHubCLIStatusChecker: PRStatusChecker {
         throw .unexpectedOutput(url: url, output: stdout)
     }
 
-    /// `/bin/zsh -lc <command>`, so PATH matches the user's shell.
+    /// How long one `gh` call may take before it's stopped (`ProcessTimedOut`).
+    public static let defaultTimeout: Duration = .seconds(20)
+
+    /// `/bin/zsh -lc <command>`, so PATH matches the user's shell, stopped after `defaultTimeout`.
     @Sendable public static func loginShell(_ command: String) async throws -> ProcessOutput {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-                process.arguments = ["-lc", command]
-                process.standardInput = FileHandle.nullDevice
-                let out = Pipe()
-                let err = Pipe()
-                process.standardOutput = out
-                process.standardError = err
-                do {
-                    try process.run()
-                } catch {
-                    continuation.resume(throwing: error)
-                    return
-                }
-                // Drain stderr concurrently so a chatty process can't fill its pipe and block.
-                let group = DispatchGroup()
-                nonisolated(unsafe) var errData = Data()
-                group.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    errData = err.fileHandleForReading.readDataToEndOfFile()
-                    group.leave()
-                }
-                let outData = out.fileHandleForReading.readDataToEndOfFile()
-                group.wait()
-                process.waitUntilExit()
-                continuation.resume(
-                    returning: ProcessOutput(
-                        status: process.terminationStatus,
-                        stdout: String(decoding: outData, as: UTF8.self),
-                        stderr: String(decoding: errData, as: UTF8.self)))
-            }
-        }
+        try await loginShell(command, timeout: defaultTimeout)
+    }
+
+    /// `/bin/zsh -lc <command>`, stopped after `timeout` (throws `ProcessTimedOut`).
+    public static func loginShell(_ command: String, timeout: Duration) async throws -> ProcessOutput {
+        try await ProcessRunner.run(
+            executable: URL(fileURLWithPath: "/bin/zsh"), arguments: ["-lc", command], timeout: timeout)
     }
 }

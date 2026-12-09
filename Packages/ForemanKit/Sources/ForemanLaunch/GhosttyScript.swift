@@ -17,19 +17,25 @@ public enum GhosttyScript {
 
     /// `value` as an AppleScript string literal, quotes included: backslashes and double quotes escaped.
     /// Other characters (newlines, tabs, unicode) are legal inside a literal as they are.
+    ///
+    /// Escapes per Unicode scalar, not per `Character`: a `"` followed by a combining mark is one `Character` that
+    /// isn't equal to `"`, but AppleScript still sees the quote and would end the literal there.
     public static func literal(_ value: String) -> String {
-        var out = "\""
-        for character in value {
-            switch character {
-            case "\\": out += "\\\\"
-            case "\"": out += "\\\""
-            default: out.append(character)
+        var out = String.UnicodeScalarView()
+        out.append("\"")
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "\\": out.append(contentsOf: "\\\\".unicodeScalars)
+            case "\"": out.append(contentsOf: "\\\"".unicodeScalars)
+            default: out.append(scalar)
             }
         }
-        return out + "\""
+        out.append("\"")
+        return String(out)
     }
 
-    /// `{"K=V", …}`, sorted by key.
+    /// `{"K=V", …}`, sorted by key. (`open` no longer sets surface variables: they would outlive claude in the shell.
+    /// The command line sets them through `env` instead.)
     public static func environmentList(_ environment: [String: String]) -> String {
         let items = environment.sorted { $0.key < $1.key }.map { literal("\($0.key)=\($0.value)") }
         return "{" + items.joined(separator: ", ") + "}"
@@ -38,7 +44,8 @@ public enum GhosttyScript {
     /// Opens one tab for `spec` and returns `<window id>` + linefeed + `<terminal id>`.
     ///
     /// The command goes in as `initial input` (typed into the user's login shell, followed by a return), not as
-    /// `command`, so the shell's PATH applies and the shell stays when claude exits.
+    /// `command`, so the shell's PATH applies and the shell stays when claude exits. No `environment variables` are
+    /// set on the surface: the `FOREMAN_*` variables are on the command line (`env …`), so they end with claude.
     public static func open(_ spec: LaunchSpec, target: Target) -> String {
         let newWindow = [
             "set w to new window with configuration cfg",
@@ -71,7 +78,6 @@ public enum GhosttyScript {
                 "set cfg to new surface configuration",
                 "set initial working directory of cfg to \(literal(spec.workingDirectory))",
                 "set initial input of cfg to \(literal(spec.commandLine)) & linefeed",
-                "set environment variables of cfg to \(environmentList(spec.environment))",
             ] + placement + [
                 "set name override of t to \(literal(spec.tabTitle))",
                 "return (id of w) & linefeed & (id of focused terminal of t)",

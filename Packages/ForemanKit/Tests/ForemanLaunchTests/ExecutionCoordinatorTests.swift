@@ -233,4 +233,210 @@ import ForemanStore
         #expect(coordinator.queue.isEmpty)
         #expect(coordinator.isLive(featureId: ids[1]))
     }
+
+    // MARK: - Review fixes
+
+    /// Finding 6: while a bulk launch is in flight its features hold their slots, and the queue doesn't drain.
+    @Test func queueDoesNotDrainWhileALaunchIsInFlight() async throws {
+        let p = try project("Alpha", cap: 2)
+        let ids = try (1...4).map { try store.createFeature(projectId: p.id!, title: "F\($0)", status: .ready).id! }
+        let plan = try coordinator.plan(featureIds: ids)
+        #expect(plan.toStart.map(\.id) == [ids[0], ids[1]])
+
+        await launcher.holdOpens()
+        let bulk = Task { try await coordinator.execute(plan) }
+        try await waitUntil { await launcher.openCalls.count == 1 }
+        #expect(coordinator.starting == [ids[0], ids[1]])
+        #expect(coordinator.isStarting(featureId: ids[0]))
+        #expect(coordinator.queue == [ids[2], ids[3]])
+
+        // The runs exist but have no terminal yet: without `starting` they'd look free.
+        await coordinator.refreshLiveness()
+        #expect(await launcher.openCalls.count == 1)
+        #expect(coordinator.queue == [ids[2], ids[3]])
+        // Planning sees them as running and the project as full.
+        let again = try coordinator.plan(featureIds: ids)
+        #expect(again.toStart.isEmpty)
+        #expect(again.skipped.filter { $0.reason == .alreadyRunning }.map(\.feature.id) == [ids[0], ids[1]])
+
+        await launcher.releaseOpens()
+        try await bulk.value
+        #expect(coordinator.starting.isEmpty)
+        await coordinator.refreshLiveness()
+        #expect(await launcher.openCalls.count == 1)
+        #expect(coordinator.queue == [ids[2], ids[3]])
+    }
+
+    /// Finding 6: a liveness poll that started before a launch finished must not forget the new terminal.
+    @Test func staleLivenessAnswerDoesNotFreeASlot() async throws {
+        let p = try project("Alpha", cap: 1)
+        let a = try store.createFeature(projectId: p.id!, title: "A", status: .ready).id!
+        let b = try store.createFeature(projectId: p.id!, title: "B", status: .ready).id!
+        let c = try store.createFeature(projectId: p.id!, title: "C", status: .ready).id!
+        try await coordinator.execute(try coordinator.plan(featureIds: [a, b]))
+        #expect(coordinator.queue == [b])
+        await launcher.close("term-1")
+
+        // Ghostty answers "no terminals"; the answer arrives only after C has opened in the meantime.
+        await launcher.holdLiveIds()
+        let poll = Task { await coordinator.refreshLiveness() }
+        try await waitUntil { await launcher.liveIdCalls == 1 }
+        try await coordinator.execute(featureId: c)
+        await launcher.releaseLiveIds()
+        await poll.value
+
+        #expect(coordinator.isLive(featureId: c))
+        #expect(coordinator.queue == [b])
+        #expect(await launcher.openCalls.count == 2)
+    }
+
+    /// Finding 7: the drain re-checks each queued feature just before starting it.
+    @Test func drainRereadsTheQueueAndEachFeature() async throws {
+        let p = try project("Alpha", cap: 2)
+        let ids = try (1...5).map { try store.createFeature(projectId: p.id!, title: "F\($0)", status: .ready).id! }
+        try await coordinator.execute(try coordinator.plan(featureIds: ids))
+        #expect(coordinator.queue == [ids[2], ids[3], ids[4]])
+        await launcher.close("term-1")
+        await launcher.close("term-2")
+
+        await launcher.holdOpens()
+        let drain = Task { await coordinator.refreshLiveness() }
+        try await waitUntil { await launcher.openCalls.count == 2 }
+        #expect(await launcher.openCalls[1].specs.map(\.featureId) == [ids[2]])
+        // Meanwhile the user removes F4 from the queue and drops F5.
+        coordinator.removeFromQueue(featureId: ids[3])
+        try store.updateFeature(id: ids[4], FeatureChange(status: .dropped), author: "user")
+        await launcher.releaseOpens()
+        await drain.value
+
+        #expect(await launcher.openCalls.count == 2)
+        #expect(coordinator.queue.isEmpty)
+        #expect(try store.runs(featureId: ids[3]).isEmpty)
+        #expect(try store.runs(featureId: ids[4]).isEmpty)
+    }
+
+    /// Finding 7: a queued feature that reached review, or is live, leaves the queue without starting.
+    @Test func drainDropsReviewAndLiveFeatures() async throws {
+        let p = try project("Alpha", cap: 1)
+        let ids = try (1...3).map { try store.createFeature(projectId: p.id!, title: "F\($0)", status: .ready).id! }
+        try await coordinator.execute(try coordinator.plan(featureIds: ids))
+        #expect(coordinator.queue == [ids[1], ids[2]])
+        try store.updateFeature(id: ids[1], FeatureChange(status: .review, prUrl: "https://x/pull/9"), author: "claude")
+        try store.updateFeature(id: ids[2], FeatureChange(status: .review, prUrl: "https://x/pull/8"), author: "claude")
+        await coordinator.refreshLiveness()
+        #expect(coordinator.queue.isEmpty)
+        #expect(await launcher.openCalls.count == 1)
+    }
+
+    /// Finding 8: single Execute refuses live, starting and closed features; a double click starts once.
+    @Test func singleExecuteGuards() async throws {
+        let p = try project("Alpha", cap: 1)
+        let f = try store.createFeature(projectId: p.id!, title: "Thing", status: .ready).id!
+        let done = try store.createFeature(projectId: p.id!, title: "Old", status: .ready).id!
+        try store.updateFeature(id: done, FeatureChange(status: .dropped), author: "user")
+
+        await #expect(throws: CoordinatorError.closed(featureId: done, status: .dropped)) {
+            try await coordinator.execute(featureId: done)
+        }
+        #expect(try store.runs(featureId: done).isEmpty)
+
+        await launcher.holdOpens()
+        let first = Task { try await coordinator.execute(featureId: f) }
+        try await waitUntil { await launcher.openCalls.count == 1 }
+        await #expect(throws: CoordinatorError.alreadyRunning(featureId: f)) { try await coordinator.execute(featureId: f) }
+        await #expect(throws: CoordinatorError.alreadyRunning(featureId: f)) { try await coordinator.resume(featureId: f) }
+        await launcher.releaseOpens()
+        try await first.value
+        #expect(try store.runs(featureId: f).count == 1)
+        #expect(await launcher.openCalls.count == 1)
+
+        // Live now.
+        await #expect(throws: CoordinatorError.alreadyRunning(featureId: f)) { try await coordinator.execute(featureId: f) }
+        await #expect(throws: CoordinatorError.alreadyRunning(featureId: f)) { try await coordinator.resume(featureId: f) }
+        #expect(try store.runs(featureId: f).count == 1)
+
+        #expect(CoordinatorError.alreadyRunning(featureId: 4).errorDescription?.contains("#4 is already running") == true)
+        #expect(CoordinatorError.closed(featureId: 4, status: .done).errorDescription == "Feature #4 is done. Move it back to Ready before executing it.")
+    }
+
+    /// Finding 8: Execute on a queued feature takes it out of the queue and starts it.
+    @Test func singleExecuteOfAQueuedFeatureLeavesTheQueue() async throws {
+        let p = try project("Alpha", cap: 1)
+        let ids = try (1...2).map { try store.createFeature(projectId: p.id!, title: "F\($0)", status: .ready).id! }
+        try await coordinator.execute(try coordinator.plan(featureIds: ids))
+        #expect(coordinator.queue == [ids[1]])
+        try await coordinator.execute(featureId: ids[1])
+        #expect(coordinator.queue.isEmpty)
+        #expect(coordinator.isLive(featureId: ids[1]))
+    }
+
+    /// Finding 9: a PR refresh doesn't write over a feature that changed while `gh` was running.
+    @Test func prRefreshSkipsFeaturesThatChangedMeanwhile() async throws {
+        let p = try project("Alpha")
+        let moved = try store.createFeature(projectId: p.id!, title: "Moved", status: .inProgress).id!
+        let relinked = try store.createFeature(projectId: p.id!, title: "Relinked", status: .inProgress).id!
+        try store.updateFeature(id: moved, FeatureChange(status: .review, prUrl: "https://x/pull/1"), author: "claude")
+        try store.updateFeature(id: relinked, FeatureChange(status: .review, prUrl: "https://x/pull/2"), author: "claude")
+        await prs.set("https://x/pull/1", .merged)
+        await prs.set("https://x/pull/2", .closed)
+        let store = store
+        await prs.setWhileAsking { url in
+            if url.hasSuffix("/1") {
+                // The user sends it back for changes while gh is checking.
+                try store.updateFeature(id: moved, FeatureChange(status: .inProgress), author: "user")
+            } else {
+                // Claude opens a new PR while gh is checking the old one.
+                try store.updateFeature(id: relinked, FeatureChange(prUrl: "https://x/pull/3"), author: "claude")
+            }
+        }
+
+        await coordinator.refreshPRStates()
+
+        let m = try #require(try store.feature(id: moved))
+        #expect(m.status == .inProgress)
+        #expect(m.prState == nil)
+        let r = try #require(try store.feature(id: relinked))
+        #expect(r.status == .review)
+        #expect(r.prUrl == "https://x/pull/3")
+        #expect(r.prState == nil)
+        #expect(try store.notes(featureId: relinked).allSatisfy { !$0.body.contains("closed without merging") })
+        #expect(coordinator.lastError == nil)
+    }
+
+    /// Finding 10: re-executing a renamed feature reuses its first worktree.
+    @Test func reExecuteKeepsTheFirstWorktreeAfterARename() async throws {
+        let p = try project("Alpha", worktree: true)
+        let f = try store.createFeature(projectId: p.id!, title: "Old name", status: .ready).id!
+        try await coordinator.execute(featureId: f)
+        await launcher.close("term-1")
+        await coordinator.refreshLiveness()
+        try store.updateFeature(id: f, FeatureChange(title: "Brand new name"), author: "user")
+
+        try await coordinator.execute(featureId: f)
+        let runs = try store.runs(featureId: f)
+        #expect(runs.map(\.worktreeName) == ["feat-\(f)-old-name", "feat-\(f)-old-name"])
+        let spec = try #require(await launcher.openCalls.last?.specs.first)
+        #expect(spec.commandLine.contains("--worktree feat-\(f)-old-name "))
+        #expect(spec.commandLine.contains("-n 'foreman #\(f) Brand new name'"))
+    }
+
+    /// Finding 11: a hung `gh` doesn't hold up liveness or the queue.
+    @Test func slowPRCheckDoesNotDelayLiveness() async throws {
+        let p = try project("Alpha", cap: 1)
+        let ids = try (1...2).map { try store.createFeature(projectId: p.id!, title: "F\($0)", status: .ready).id! }
+        let reviewing = try store.createFeature(projectId: p.id!, title: "R", status: .inProgress).id!
+        try store.updateFeature(id: reviewing, FeatureChange(status: .review, prUrl: "https://x/pull/1"), author: "claude")
+        try await coordinator.execute(try coordinator.plan(featureIds: ids))
+        await prs.setWhileAsking { _ in try await Task.sleep(for: .seconds(60)) }
+
+        let task = Task { await coordinator.runBackgroundRefresh(liveness: .milliseconds(10), prs: .milliseconds(10)) }
+        try await waitUntil { await prs.asked.count == 1 }
+        await launcher.close("term-1")
+        // The queue empties as the launch begins; the feature is live once it returns.
+        try await waitUntil { coordinator.isLive(featureId: ids[1]) }
+        #expect(coordinator.queue.isEmpty)
+        #expect(await prs.asked.count == 1)
+        task.cancel()
+        await task.value
+    }
 }
