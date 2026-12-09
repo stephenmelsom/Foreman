@@ -26,6 +26,7 @@
 		A9F228D4BF2319D0569566D3 /* Badges.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5484FA6D659A15F28665E93 /* Badges.swift */; };
 		AF19D2412AA06F57F73C33C1 /* AppConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78D93C30EC54B2464F33714D /* AppConfiguration.swift */; };
 		B4A35BEDF946C86685F2AD31 /* ForemanStore in Frameworks */ = {isa = PBXBuildFile; productRef = F6E44767FE132ED916FAB835 /* ForemanStore */; };
+		CC976DADE282F1F0C93C2B44 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 88A7112F3109BD5D3DF19996 /* AppIcon.icon */; };
 		D43F5569A0AF2D5477988E74 /* FeatureListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD0B1F17E2875E29DE33E23B /* FeatureListView.swift */; };
 		D88C2388119B0B333AE26B67 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 795B2570A393E6FDDAA25191 /* RootView.swift */; };
 		D89B48179B07337C04F6C398 /* MultiSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA6A85D9E65BDD1AA70D2426 /* MultiSelectionView.swift */; };
@@ -66,6 +67,7 @@
 		7D9F202280C03B3299CFFA91 /* ForemanTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ForemanTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		831C05DAB4340530358A92AA /* EditDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditDraft.swift; sourceTree = "<group>"; };
 		88A00DDCC8D4FC18341AAE8A /* NewFeatureSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewFeatureSheet.swift; sourceTree = "<group>"; };
+		88A7112F3109BD5D3DF19996 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		8A1046506AE932EA2D359C9A /* ForemanKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ForemanKit; path = Packages/ForemanKit; sourceTree = SOURCE_ROOT; };
 		8CBE2197734A300B6FCC3145 /* SendBackSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendBackSheet.swift; sourceTree = "<group>"; };
 		A2FC3BAB2122F9F510029F95 /* ProjectSettingsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectSettingsSheet.swift; sourceTree = "<group>"; };
@@ -147,6 +149,7 @@
 		1BA6A93A4A3E3EB94570B6D3 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				721EB94B8389683BF4FC0E29 /* Resources */,
 				7F6230702E85612D1E89A6D6 /* Sources */,
 				ECC811D9183FBEA51FA3C259 /* Tests */,
 			);
@@ -177,6 +180,14 @@
 				8A1046506AE932EA2D359C9A /* ForemanKit */,
 			);
 			path = Packages;
+			sourceTree = "<group>";
+		};
+		721EB94B8389683BF4FC0E29 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				88A7112F3109BD5D3DF19996 /* AppIcon.icon */,
+			);
+			path = Resources;
 			sourceTree = "<group>";
 		};
 		7F6230702E85612D1E89A6D6 /* Sources */ = {
@@ -242,6 +253,7 @@
 			buildConfigurationList = E8B54BE95D811F469C681E6A /* Build configuration list for PBXNativeTarget "Foreman" */;
 			buildPhases = (
 				2DC438F25DDB68A731C078F9 /* Sources */,
+				29608CEECE144273A74C69F3 /* Resources */,
 				C75AB415C62C794B2A3C1AAD /* Frameworks */,
 			);
 			buildRules = (
@@ -298,6 +310,17 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		29608CEECE144273A74C69F3 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CC976DADE282F1F0C93C2B44 /* AppIcon.icon in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		2DC438F25DDB68A731C078F9 /* Sources */ = {
