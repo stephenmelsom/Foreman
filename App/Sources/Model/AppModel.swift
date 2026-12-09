@@ -222,6 +222,16 @@ final class AppModel {
 
     func isQueued(_ featureId: Int64) -> Bool { coordinator.queue.contains(featureId) }
 
+    /// The session ended while the feature is in progress: it has a run, but nothing is open, starting or queued
+    /// (`ExecutionCoordinator.isStalled`). Resume or Send Back to Ready clears it.
+    func isStalled(_ feature: Feature) -> Bool {
+        if simulatedLiveIds != nil {
+            let id = feature.key
+            return feature.status == .inProgress && latestRuns[id] != nil && !hasSession(id) && !isQueued(id)
+        }
+        return coordinator.isStalled(feature)
+    }
+
     /// A session for the feature is open or being opened, so starting another would run two at once.
     private func hasSession(_ featureId: Int64) -> Bool {
         isLive(featureId) || coordinator.isStarting(featureId: featureId)
@@ -393,6 +403,11 @@ final class AppModel {
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = trimmed.isEmpty ? "changes requested" : "changes requested: \(trimmed)"
         setStatus(featureId: featureId, to: .inProgress, statusNote: text)
+    }
+
+    /// A stalled feature goes back to Ready, so it can be executed afresh later.
+    func sendBackToReady(featureId: Int64) {
+        setStatus(featureId: featureId, to: .ready, statusNote: "session ended")
     }
 
     func drop(featureId: Int64) {

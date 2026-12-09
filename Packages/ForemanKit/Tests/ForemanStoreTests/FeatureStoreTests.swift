@@ -214,4 +214,25 @@ final class TempStore {
         feature.prState = .merged
         try contract.validate(moving: feature, to: .done)
     }
+
+    @Test func endRunWritesOnceAndNotesOnlyInProgressFeatures() throws {
+        let temp = try TempStore()
+        let store = temp.store
+        let p = try store.addProject(Project(name: "P", repoPath: temp.dir.path)).id!
+        let working = try store.createFeature(projectId: p, title: "W", status: .inProgress).id!
+        let reviewing = try store.createFeature(projectId: p, title: "R", status: .review).id!
+        let run = try store.addRun(Run(featureId: working, sessionId: "s1", workingDirectory: temp.dir.path))
+        let other = try store.addRun(Run(featureId: reviewing, sessionId: "s2", workingDirectory: temp.dir.path))
+
+        let note = try store.endRun(runId: run.id!, author: "foreman", noteIfInProgress: "ended")
+        #expect(note?.body == "ended")
+        #expect(note?.author == "foreman")
+        #expect(try store.runs(featureId: working).first?.endedAt != nil)
+        #expect(try store.endRun(runId: run.id!, author: "foreman", noteIfInProgress: "ended") == nil)
+        #expect(try store.notes(featureId: working).map(\.body) == ["ended"])
+
+        #expect(try store.endRun(runId: other.id!, author: "foreman", noteIfInProgress: "ended") == nil)
+        #expect(try store.runs(featureId: reviewing).first?.endedAt != nil)
+        #expect(try store.notes(featureId: reviewing).isEmpty)
+    }
 }

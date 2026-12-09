@@ -14,6 +14,12 @@ struct FeatureDetailView: View {
     var body: some View {
         let isLive = model.isLive(featureId)
         Form {
+            if model.isStalled(feature) {
+                Section {
+                    SessionEndedBanner(model: model, featureId: featureId)
+                }
+            }
+
             Section {
                 DetailHeader(model: model, detail: detail, isLive: isLive, isQueued: model.isQueued(featureId))
             }
@@ -98,6 +104,43 @@ struct FeatureDetailView: View {
     }
 }
 
+/// Shown while the feature is stalled: in progress, but its session's terminal is gone.
+private struct SessionEndedBanner: View {
+    let model: AppModel
+    let featureId: Int64
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Theme.stalled)
+                .font(.title3)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Session ended")
+                    .font(.headline)
+                Text("This feature is still In Progress, but its terminal closed, so nothing is working on it.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button("Resume", systemImage: "arrow.clockwise") { model.resume(featureId: featureId) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.canResume(featureId))
+                        .help("Reopen the latest session with claude --resume")
+                    Button("Send Back to Ready", systemImage: "arrow.uturn.backward") {
+                        model.sendBackToReady(featureId: featureId)
+                    }
+                    .help("Move it back to Ready, to execute afresh later")
+                }
+                .padding(.top, 2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(Theme.stalledBackground, in: .rect(cornerRadius: 8))
+        .accessibilityElement(children: .contain)
+    }
+}
+
 /// Title, status line and the action buttons.
 private struct DetailHeader: View {
     let model: AppModel
@@ -121,6 +164,7 @@ private struct DetailHeader: View {
             HStack(spacing: 8) {
                 StatusPill(status: feature.status)
                 if isLive { TagBadge.live }
+                if model.isStalled(feature) { TagBadge.stalled }
                 if isQueued {
                     TagBadge.queued
                     Button("Remove from Queue") { model.removeFromQueue(featureId: id) }

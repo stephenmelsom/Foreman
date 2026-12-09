@@ -39,6 +39,8 @@ public enum CoordinatorError: Error, Sendable, Equatable, LocalizedError {
 public final class ExecutionCoordinator {
     /// Author of every write the coordinator makes on its own.
     public static let author = "foreman"
+    /// The note written once per run when its terminal disappears while the feature is `in_progress`.
+    public static let sessionEndedNote = "Session ended while in progress"
 
     public let store: FeatureStore
     public let launcher: any TerminalLauncher
@@ -55,6 +57,9 @@ public final class ExecutionCoordinator {
     /// Features whose Execute or Resume is in progress (run recorded, tab not open yet). They hold their project's
     /// slots, can't be started again, and the queue doesn't drain while any exist. The UI may show "Starting…".
     public private(set) var starting: Set<Int64> = []
+    /// Whether a `refreshLiveness()` has succeeded yet. Until then `liveTerminalIds` is only what this coordinator
+    /// opened itself, so nothing counts as stalled.
+    public private(set) var livenessKnown = false
     /// Whether Claude Code trusts a repo (`ClaudeTrust.isTrusted`); replaceable for tests.
     public var trustCheck: @Sendable (String) -> Bool = { ClaudeTrust.isTrusted($0) }
     /// Bumped whenever a launch opens terminals, so a liveness poll that began before can tell it is stale.
@@ -77,6 +82,16 @@ public final class ExecutionCoordinator {
 
     /// Whether the feature's Execute or Resume is in progress.
     public func isStarting(featureId: Int64) -> Bool { starting.contains(featureId) }
+
+    /// Stalled: the feature is `in_progress` and has a run, but no live terminal, and isn't starting or queued.
+    /// Nothing is working on it; Resume (or moving it out of `in_progress`) clears it. Always false before the first
+    /// successful liveness poll.
+    public func isStalled(_ feature: Feature) -> Bool {
+        guard livenessKnown, feature.status == .inProgress, let id = feature.id, latestRuns[id] != nil else {
+            return false
+        }
+        return !isLive(featureId: id) && !starting.contains(id) && !queue.contains(id)
+    }
 
     /// Sessions per project that hold a slot: a live terminal whose feature isn't in `review`, `done` or `dropped`,
     /// plus every feature that is starting.
@@ -298,11 +313,32 @@ public final class ExecutionCoordinator {
             // (closed ones drop out at the next poll) rather than under-count the live sessions.
             if generation == launchGeneration { liveTerminalIds = ids } else { liveTerminalIds.formUnion(ids) }
             latestRuns = try store.latestRuns()
+            livenessKnown = true
         } catch {
             lastError = error.localizedDescription
             return
         }
+        recordEndedRuns()
         await drainQueue()
+    }
+
+    /// Marks every latest run whose terminal opened and is gone now as ended (`FeatureStore.endRun`), which notes
+    /// `sessionEndedNote` on features still `in_progress`. The store only does this once per run, so later polls (or
+    /// a restarted app) write nothing more.
+    private func recordEndedRuns() {
+        for (featureId, run) in latestRuns {
+            guard let runId = run.id, run.endedAt == nil, let terminal = run.ghosttyTerminalId,
+                !liveTerminalIds.contains(terminal), !starting.contains(featureId)
+            else { continue }
+            let now = Date()
+            do {
+                try store.endRun(runId: runId, at: now, author: Self.author, noteIfInProgress: Self.sessionEndedNote)
+                latestRuns[featureId]?.endedAt = now
+            } catch {
+                // Retried at the next poll.
+                lastError = "#\(featureId): \(error.localizedDescription)"
+            }
+        }
     }
 
     /// Starts queued features, in order, while their project has a free slot. Does nothing while any launch is in
