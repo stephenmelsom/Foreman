@@ -91,7 +91,7 @@ import Testing
         #expect(blocks.map(\.id) == Array(0..<6))
     }
 
-    @Test func debugFlagsPickFakesAndStubSafeDefaults() throws {
+    @Test func debugFlagsPickFakesAndDefaults() throws {
         let defaults = try #require(UserDefaults(suiteName: "foreman-tests-\(UUID().uuidString)"))
         let plain = AppConfiguration.fromProcess(arguments: defaults, environment: [:])
         #expect(!plain.useFakes)
@@ -100,13 +100,13 @@ import Testing
 
         let fakes = AppConfiguration.fromProcess(arguments: defaults, environment: ["FOREMAN_FAKES": "1"])
         #expect(fakes.useFakes)
-        #expect(!fakes.backgroundRefresh, "fakes default to no background refresh while ForemanLaunch is stubbed")
-        #expect(fakes.simulateLiveness)
+        #expect(fakes.backgroundRefresh, "fakes still run the real coordinator, against FakeLauncher")
+        #expect(!fakes.simulateLiveness)
         #expect(fakes.makeLauncher() is FakeLauncher)
 
-        defaults.set(true, forKey: "ForemanBackgroundRefresh")
+        defaults.set(false, forKey: "ForemanBackgroundRefresh")
         let override = AppConfiguration.fromProcess(arguments: defaults, environment: ["FOREMAN_FAKES": "yes"])
         #expect(override.useFakes)
-        #expect(override.backgroundRefresh, "an explicit flag wins")
+        #expect(!override.backgroundRefresh, "an explicit flag wins")
     }
 }

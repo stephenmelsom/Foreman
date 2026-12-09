@@ -28,6 +28,7 @@
 		D88C2388119B0B333AE26B67 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 795B2570A393E6FDDAA25191 /* RootView.swift */; };
 		D89B48179B07337C04F6C398 /* MultiSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA6A85D9E65BDD1AA70D2426 /* MultiSelectionView.swift */; };
 		E4EFD4447990CE4A47EFF651 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED620DDB9D60BF747377105C /* Theme.swift */; };
+		E7F6AB78F8D9BB057ED3BD69 /* ExecuteIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D8CAF8C8C28728995101FE7 /* ExecuteIntegrationTests.swift */; };
 		F117B6A945717AC6305522ED /* Notes.swift in Sources */ = {isa = PBXBuildFile; fileRef = A887EF9763B639B4FFD5E26B /* Notes.swift */; };
 		F7EAE477470A052437F9A169 /* SendBackSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CBE2197734A300B6FCC3145 /* SendBackSheet.swift */; };
 		F9E5964CF59837183032FF57 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C1C36F29F85C5DC039AF6CF /* AppModel.swift */; };
@@ -54,6 +55,7 @@
 		5C1C36F29F85C5DC039AF6CF /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		63459F3B1946C444D040BC99 /* DebugSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugSheets.swift; sourceTree = "<group>"; };
 		646C74EA38AC832BD4A458C9 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
+		6D8CAF8C8C28728995101FE7 /* ExecuteIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExecuteIntegrationTests.swift; sourceTree = "<group>"; };
 		78D93C30EC54B2464F33714D /* AppConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConfiguration.swift; sourceTree = "<group>"; };
 		795B2570A393E6FDDAA25191 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		7D9F202280C03B3299CFFA91 /* ForemanTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ForemanTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -196,6 +198,7 @@
 			isa = PBXGroup;
 			children = (
 				DD76F181D1EF58EFDD1AAA86 /* AppModelTests.swift */,
+				6D8CAF8C8C28728995101FE7 /* ExecuteIntegrationTests.swift */,
 				EBBBB110E396266EDF817BD1 /* FeatureQueryTests.swift */,
 			);
 			path = Tests;
@@ -321,6 +324,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				26B844F92E13317BFA3232AE /* AppModelTests.swift in Sources */,
+				E7F6AB78F8D9BB057ED3BD69 /* ExecuteIntegrationTests.swift in Sources */,
 				55ABE9914E1F172139492A37 /* FeatureQueryTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

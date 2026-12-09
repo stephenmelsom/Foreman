@@ -6,7 +6,6 @@ import Foundation
 ///
 /// Debug builds read these launch arguments (`open … --args -ForemanFakes YES`) or environment variables:
 /// - `-ForemanFakes YES` / `FOREMAN_FAKES=1`: use `FakeLauncher` and `FakePRStatusChecker` instead of Ghostty and `gh`.
-///   Also turns the background refresh off and simulates liveness (see below) unless those are set explicitly.
 /// - `-ForemanBackgroundRefresh YES|NO` / `FOREMAN_BACKGROUND_REFRESH=1|0`: run `coordinator.runBackgroundRefresh()`.
 /// - `-ForemanSimulateLiveness YES|NO` / `FOREMAN_SIMULATE_LIVENESS=1|0`: treat in-progress features that have a run
 ///   as live instead of asking `coordinator.isLive`, so the UI can show live rows without the coordinator.
@@ -43,8 +42,8 @@ struct AppConfiguration: Sendable {
                 return nil
             }
             config.useFakes = flag("ForemanFakes", "FOREMAN_FAKES") ?? false
-            config.backgroundRefresh = flag("ForemanBackgroundRefresh", "FOREMAN_BACKGROUND_REFRESH") ?? !config.useFakes
-            config.simulateLiveness = flag("ForemanSimulateLiveness", "FOREMAN_SIMULATE_LIVENESS") ?? config.useFakes
+            config.backgroundRefresh = flag("ForemanBackgroundRefresh", "FOREMAN_BACKGROUND_REFRESH") ?? true
+            config.simulateLiveness = flag("ForemanSimulateLiveness", "FOREMAN_SIMULATE_LIVENESS") ?? false
             config.seedDemo = flag("ForemanSeedDemo", "FOREMAN_SEED_DEMO") ?? false
             config.initialSheet = arguments.string(forKey: "ForemanShowSheet")
             let select = arguments.string(forKey: "ForemanSelect") ?? ""
