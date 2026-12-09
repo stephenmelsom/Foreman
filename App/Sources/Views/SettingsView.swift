@@ -1,8 +1,9 @@
 import AppKit
 import ForemanStore
 import SwiftUI
+import UserNotifications
 
-/// The Settings window: the default model and where the database lives.
+/// The Settings window: the default model, where the database lives, and which events post notifications.
 struct SettingsView: View {
     let databasePath: String
     let configuration: AppConfiguration?
@@ -52,9 +53,60 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            NotificationSettings(postsNotifications: configuration?.postNotifications ?? false)
         }
         .formStyle(.grouped)
         .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// One toggle per `NotificationKind`, plus a hint when macOS has notifications for Foreman turned off.
+private struct NotificationSettings: View {
+    let postsNotifications: Bool
+    @State private var denied = false
+
+    var body: some View {
+        Section {
+            ForEach(NotificationKind.allCases) { kind in
+                NotificationToggle(kind: kind)
+            }
+            if denied {
+                LabeledContent {
+                    Button("Open System Settings") {
+                        if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
+                } label: {
+                    Text("Notifications for Foreman are turned off in System Settings.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("Notify Me When")
+        } footer: {
+            Text("Clicking a notification opens its feature.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .task {
+            guard postsNotifications else { return }
+            denied = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .denied
+        }
+    }
+}
+
+private struct NotificationToggle: View {
+    let kind: NotificationKind
+    @AppStorage private var isOn: Bool
+
+    init(kind: NotificationKind) {
+        self.kind = kind
+        _isOn = AppStorage(wrappedValue: true, kind.defaultsKey)
+    }
+
+    var body: some View {
+        Toggle(kind.settingsTitle, isOn: $isOn)
     }
 }

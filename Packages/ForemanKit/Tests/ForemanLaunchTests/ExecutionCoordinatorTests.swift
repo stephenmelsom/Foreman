@@ -551,4 +551,109 @@ import ForemanStore
         #expect(coordinator.queue == [failed])
         #expect(!coordinator.isStalled(try #require(try store.feature(id: failed))))
     }
+
+    // MARK: - Events
+
+    /// Collects `onEvent` calls.
+    func recordEvents() -> EventLog {
+        let log = EventLog()
+        coordinator.onEvent = { log.events.append($0) }
+        return log
+    }
+
+    @Test func queuedStartAndSessionEndEmitEventsOnce() async throws {
+        let p = try project("Alpha", cap: 1)
+        let ids = try (1...2).map { try store.createFeature(projectId: p.id!, title: "F\($0)", status: .ready).id! }
+        let log = recordEvents()
+        try await coordinator.execute(try coordinator.plan(featureIds: ids))
+        #expect(log.events.isEmpty, "a start the user asked for isn't an event")
+
+        await coordinator.refreshLiveness()
+        #expect(log.events.isEmpty, "the first poll only learns what is live")
+
+        await launcher.close("term-1")
+        await coordinator.refreshLiveness()
+        #expect(log.events == [.sessionEnded(featureId: ids[0]), .queuedFeatureStarted(featureId: ids[1])])
+
+        await coordinator.refreshLiveness()
+        await coordinator.refreshLiveness()
+        #expect(log.events.count == 2, "nothing changed, nothing more is emitted")
+    }
+
+    @Test func aSessionEndIsReportedOnceAcrossRelaunches() async throws {
+        let p = try project("Alpha")
+        let f = try store.createFeature(projectId: p.id!, title: "F", status: .ready).id!
+        try await coordinator.execute(featureId: f)
+        await launcher.close("term-1")
+
+        // The app quit before it saw the terminal close: the next launch reports it, once.
+        let relaunched = ExecutionCoordinator(store: store, launcher: launcher, prChecker: prs)
+        let log = EventLog()
+        relaunched.onEvent = { log.events.append($0) }
+        await relaunched.refreshLiveness()
+        await relaunched.refreshLiveness()
+        #expect(log.events == [.sessionEnded(featureId: f)])
+
+        // A later launch doesn't report it again.
+        let again = ExecutionCoordinator(store: store, launcher: launcher, prChecker: prs)
+        let later = EventLog()
+        again.onEvent = { later.events.append($0) }
+        await again.refreshLiveness()
+        #expect(later.events.isEmpty)
+    }
+
+    @Test func aSessionEndingAfterReviewIsNotReported() async throws {
+        let p = try project("Alpha")
+        let f = try store.createFeature(projectId: p.id!, title: "F", status: .ready).id!
+        try await coordinator.execute(featureId: f)
+        await coordinator.refreshLiveness()
+        try store.updateFeature(id: f, FeatureChange(status: .review, prUrl: "https://x/pull/1"), author: "claude")
+        let log = recordEvents()
+        await launcher.close("term-1")
+        await coordinator.refreshLiveness()
+        #expect(log.events.isEmpty)
+    }
+
+    @Test func resumeIsNotASessionEnd() async throws {
+        let p = try project("Alpha")
+        let f = try store.createFeature(projectId: p.id!, title: "F", status: .ready).id!
+        try await coordinator.execute(featureId: f)
+        await coordinator.refreshLiveness()
+        await launcher.close("term-1")
+        await coordinator.refreshLiveness()
+        let log = recordEvents()
+        try await coordinator.resume(featureId: f)
+        await coordinator.refreshLiveness()
+        #expect(log.events.isEmpty)
+    }
+
+    @Test func queuedLaunchFailureEmitsAnEvent() async throws {
+        let p = try project("Alpha", cap: 1)
+        let ids = try (1...2).map { try store.createFeature(projectId: p.id!, title: "F\($0)", status: .ready).id! }
+        try await coordinator.execute(try coordinator.plan(featureIds: ids))
+        let log = recordEvents()
+        await launcher.setFailure(.script(message: "boom", code: -1))
+        await launcher.close("term-1")
+        await coordinator.refreshLiveness()
+        let reason = LaunchError.script(message: "boom", code: -1).localizedDescription
+        #expect(log.events == [.sessionEnded(featureId: ids[0]), .launchFailed(featureId: ids[1], reason: reason)])
+        #expect(coordinator.queue.isEmpty)
+    }
+
+    @Test func untrustedQueuedFeatureEmitsLaunchFailed() async throws {
+        let p = try project("Alpha", cap: 1)
+        let ids = try (1...2).map { try store.createFeature(projectId: p.id!, title: "F\($0)", status: .ready).id! }
+        try await coordinator.execute(try coordinator.plan(featureIds: ids))
+        let log = recordEvents()
+        coordinator.trustCheck = { _ in false }
+        await launcher.close("term-1")
+        await coordinator.refreshLiveness()
+        let reason = CoordinatorError.untrustedWorkspace(path: p.repoPath).errorDescription!
+        #expect(log.events == [.sessionEnded(featureId: ids[0]), .launchFailed(featureId: ids[1], reason: reason)])
+    }
+}
+
+@MainActor
+final class EventLog {
+    var events: [CoordinatorEvent] = []
 }

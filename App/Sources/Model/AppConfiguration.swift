@@ -9,6 +9,7 @@ import Foundation
 /// - `-ForemanBackgroundRefresh YES|NO` / `FOREMAN_BACKGROUND_REFRESH=1|0`: run `coordinator.runBackgroundRefresh()`.
 /// - `-ForemanSimulateLiveness YES|NO` / `FOREMAN_SIMULATE_LIVENESS=1|0`: treat in-progress features that have a run
 ///   as live instead of asking `coordinator.isLive`, so the UI can show live rows without the coordinator.
+/// - `-ForemanNotifications YES|NO` / `FOREMAN_NOTIFICATIONS=1|0`: post macOS notifications for key events.
 /// - `-ForemanSeedDemo YES` / `FOREMAN_SEED_DEMO=1`: fill an empty database with demo projects and features.
 /// - `-ForemanSelect 3` or `-ForemanSelect 3,5`: select these feature ids at launch (for screenshots).
 /// - `-ForemanShowSheet new|settings|sendBack|bulk`: open that sheet at launch (settings: the first project;
@@ -17,6 +18,8 @@ struct AppConfiguration: Sendable {
     var useFakes = false
     var backgroundRefresh = true
     var watchChanges = true
+    /// Post macOS notifications (`UserNotificationsNotifier`). Off in tests, which pass their own notifier.
+    var postNotifications = true
     var simulateLiveness = false
     var seedDemo = false
     var initialSelection: Set<Int64> = []
@@ -28,8 +31,8 @@ struct AppConfiguration: Sendable {
 
     /// For tests: no background work at all, liveness supplied by the test, and none of the user's settings.
     static let testing = AppConfiguration(
-        useFakes: true, backgroundRefresh: false, watchChanges: false, simulateLiveness: false, seedDemo: false,
-        readsUserDefaults: false)
+        useFakes: true, backgroundRefresh: false, watchChanges: false, postNotifications: false,
+        simulateLiveness: false, seedDemo: false, readsUserDefaults: false)
 
     static func fromProcess(
         arguments: UserDefaults = .standard,
@@ -46,6 +49,7 @@ struct AppConfiguration: Sendable {
             }
             config.useFakes = flag("ForemanFakes", "FOREMAN_FAKES") ?? false
             config.backgroundRefresh = flag("ForemanBackgroundRefresh", "FOREMAN_BACKGROUND_REFRESH") ?? true
+            config.postNotifications = flag("ForemanNotifications", "FOREMAN_NOTIFICATIONS") ?? true
             config.simulateLiveness = flag("ForemanSimulateLiveness", "FOREMAN_SIMULATE_LIVENESS") ?? false
             config.seedDemo = flag("ForemanSeedDemo", "FOREMAN_SEED_DEMO") ?? false
             config.initialSheet = arguments.string(forKey: "ForemanShowSheet")

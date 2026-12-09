@@ -5,6 +5,7 @@ import SwiftUI
 /// The main window: sidebar, feature list, detail; plus every sheet and alert.
 struct RootView: View {
     @Bindable var model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         NavigationSplitView {
@@ -16,7 +17,10 @@ struct RootView: View {
         } detail: {
             DetailColumn(model: model)
         }
-        .task { model.start() }
+        .task {
+            model.openMainWindow = { [openWindow] in openWindow(id: "main") }
+            model.start()
+        }
         .sheet(item: $model.activeSheet) { sheet in
             SheetContent(model: model, sheet: sheet)
         }

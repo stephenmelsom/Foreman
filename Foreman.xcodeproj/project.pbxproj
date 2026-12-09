@@ -10,6 +10,7 @@
 		060D6E831BADA37980E82EAE /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 251BCA74D481E858166AEA0F /* SettingsView.swift */; };
 		0728BCFDCF1C62B232804DC4 /* DemoSeeder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 455F11E1C3047B98E4881C8D /* DemoSeeder.swift */; };
 		09636C6A5690D41866538CBA /* NewFeatureSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88A00DDCC8D4FC18341AAE8A /* NewFeatureSheet.swift */; };
+		0E5634720779F9FB05ACB035 /* UserNotificationsNotifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CC6857C410D7784E179448B /* UserNotificationsNotifier.swift */; };
 		10FB06B448D398CE0459109E /* ExecuteGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E414DA29700530C5EE63A3 /* ExecuteGuardTests.swift */; };
 		15D03538107B29A199E7852F /* FakeLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3DA904FBE8A2AAF346DEDF6 /* FakeLauncher.swift */; };
 		26B844F92E13317BFA3232AE /* AppModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD76F181D1EF58EFDD1AAA86 /* AppModelTests.swift */; };
@@ -22,6 +23,8 @@
 		4F10F50D053077260CA88C35 /* FeatureQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D94A9C83130293F6D401C50C /* FeatureQuery.swift */; };
 		55ABE9914E1F172139492A37 /* FeatureQueryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBBBB110E396266EDF817BD1 /* FeatureQueryTests.swift */; };
 		58E3A188A37E600B5398CC2F /* BulkExecuteSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41E95AA3BCC63387AE645D25 /* BulkExecuteSheet.swift */; };
+		78807388E5A7BAF80498B3D9 /* NotificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE6106B9F8A51C54B0393225 /* NotificationTests.swift */; };
+		7E5960A8364DA400C6762002 /* NotificationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E66BE5532DD7A98A39BBFFB5 /* NotificationController.swift */; };
 		889AD32F47F09D1627B65B8C /* ForemanLaunch in Frameworks */ = {isa = PBXBuildFile; productRef = E170687DC70BFE756F128861 /* ForemanLaunch */; };
 		8ABEB03F826E71EC9988C29E /* FeatureDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A86989F14E4816A75B1EF548 /* FeatureDetailView.swift */; };
 		A9F228D4BF2319D0569566D3 /* Badges.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5484FA6D659A15F28665E93 /* Badges.swift */; };
@@ -40,6 +43,7 @@
 		FB1183660B1C2E5AE8684236 /* ForemanStore in Frameworks */ = {isa = PBXBuildFile; productRef = A60B307F7502124DECC8A2B2 /* ForemanStore */; };
 		FB320162FEA76B887F6A1F4B /* ForemanApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A8B2956510A5F3637CC2082 /* ForemanApp.swift */; };
 		FF7E5610B27EE772E3FF961F /* SidebarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 646C74EA38AC832BD4A458C9 /* SidebarView.swift */; };
+		FFB4B0A8CA265572C5A0208E /* FeatureNotification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 863F7AE3E4B8A5862E8087B7 /* FeatureNotification.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -59,6 +63,7 @@
 		41E95AA3BCC63387AE645D25 /* BulkExecuteSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BulkExecuteSheet.swift; sourceTree = "<group>"; };
 		455F11E1C3047B98E4881C8D /* DemoSeeder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoSeeder.swift; sourceTree = "<group>"; };
 		5C1C36F29F85C5DC039AF6CF /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		5CC6857C410D7784E179448B /* UserNotificationsNotifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserNotificationsNotifier.swift; sourceTree = "<group>"; };
 		60E414DA29700530C5EE63A3 /* ExecuteGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExecuteGuardTests.swift; sourceTree = "<group>"; };
 		63459F3B1946C444D040BC99 /* DebugSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugSheets.swift; sourceTree = "<group>"; };
 		646C74EA38AC832BD4A458C9 /* SidebarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarView.swift; sourceTree = "<group>"; };
@@ -67,6 +72,7 @@
 		795B2570A393E6FDDAA25191 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		7D9F202280C03B3299CFFA91 /* ForemanTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ForemanTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		831C05DAB4340530358A92AA /* EditDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditDraft.swift; sourceTree = "<group>"; };
+		863F7AE3E4B8A5862E8087B7 /* FeatureNotification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureNotification.swift; sourceTree = "<group>"; };
 		870E6782872729D636B29CFA /* ModelField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelField.swift; sourceTree = "<group>"; };
 		88A00DDCC8D4FC18341AAE8A /* NewFeatureSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewFeatureSheet.swift; sourceTree = "<group>"; };
 		8A1046506AE932EA2D359C9A /* ForemanKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ForemanKit; path = Packages/ForemanKit; sourceTree = SOURCE_ROOT; };
@@ -82,6 +88,8 @@
 		DA6A85D9E65BDD1AA70D2426 /* MultiSelectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiSelectionView.swift; sourceTree = "<group>"; };
 		DC5C30D5E2F9CD533CCBF3B6 /* SessionSettingsAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSettingsAppTests.swift; sourceTree = "<group>"; };
 		DD76F181D1EF58EFDD1AAA86 /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
+		DE6106B9F8A51C54B0393225 /* NotificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationTests.swift; sourceTree = "<group>"; };
+		E66BE5532DD7A98A39BBFFB5 /* NotificationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationController.swift; sourceTree = "<group>"; };
 		E6BA78E04AFF076AA771787B /* Foreman.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Foreman.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		EBBBB110E396266EDF817BD1 /* FeatureQueryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureQueryTests.swift; sourceTree = "<group>"; };
 		ED620DDB9D60BF747377105C /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
@@ -190,6 +198,7 @@
 				2A8B2956510A5F3637CC2082 /* ForemanApp.swift */,
 				8CC1721C22C6FC1B89BEF674 /* Debug */,
 				047CB3E26EECA103F1A51865 /* Model */,
+				FADC84AC2E68C2346AE173E9 /* Notifications */,
 				18BEE96313DBE9915731AF4F /* Sheets */,
 				031BB5021B010B477C7B86FB /* Views */,
 			);
@@ -214,9 +223,20 @@
 				60E414DA29700530C5EE63A3 /* ExecuteGuardTests.swift */,
 				6D8CAF8C8C28728995101FE7 /* ExecuteIntegrationTests.swift */,
 				EBBBB110E396266EDF817BD1 /* FeatureQueryTests.swift */,
+				DE6106B9F8A51C54B0393225 /* NotificationTests.swift */,
 				DC5C30D5E2F9CD533CCBF3B6 /* SessionSettingsAppTests.swift */,
 			);
 			path = Tests;
+			sourceTree = "<group>";
+		};
+		FADC84AC2E68C2346AE173E9 /* Notifications */ = {
+			isa = PBXGroup;
+			children = (
+				863F7AE3E4B8A5862E8087B7 /* FeatureNotification.swift */,
+				E66BE5532DD7A98A39BBFFB5 /* NotificationController.swift */,
+				5CC6857C410D7784E179448B /* UserNotificationsNotifier.swift */,
+			);
+			path = Notifications;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -321,18 +341,21 @@
 				15D03538107B29A199E7852F /* FakeLauncher.swift in Sources */,
 				8ABEB03F826E71EC9988C29E /* FeatureDetailView.swift in Sources */,
 				D43F5569A0AF2D5477988E74 /* FeatureListView.swift in Sources */,
+				FFB4B0A8CA265572C5A0208E /* FeatureNotification.swift in Sources */,
 				4F10F50D053077260CA88C35 /* FeatureQuery.swift in Sources */,
 				FB320162FEA76B887F6A1F4B /* ForemanApp.swift in Sources */,
 				C3401A9575A349C75F8E6C04 /* ModelField.swift in Sources */,
 				D89B48179B07337C04F6C398 /* MultiSelectionView.swift in Sources */,
 				09636C6A5690D41866538CBA /* NewFeatureSheet.swift in Sources */,
 				F117B6A945717AC6305522ED /* Notes.swift in Sources */,
+				7E5960A8364DA400C6762002 /* NotificationController.swift in Sources */,
 				279AE7E6DD846C28C1F1A590 /* ProjectSettingsSheet.swift in Sources */,
 				D88C2388119B0B333AE26B67 /* RootView.swift in Sources */,
 				F7EAE477470A052437F9A169 /* SendBackSheet.swift in Sources */,
 				060D6E831BADA37980E82EAE /* SettingsView.swift in Sources */,
 				FF7E5610B27EE772E3FF961F /* SidebarView.swift in Sources */,
 				E4EFD4447990CE4A47EFF651 /* Theme.swift in Sources */,
+				0E5634720779F9FB05ACB035 /* UserNotificationsNotifier.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -345,6 +368,7 @@
 				10FB06B448D398CE0459109E /* ExecuteGuardTests.swift in Sources */,
 				E7F6AB78F8D9BB057ED3BD69 /* ExecuteIntegrationTests.swift in Sources */,
 				55ABE9914E1F172139492A37 /* FeatureQueryTests.swift in Sources */,
+				78807388E5A7BAF80498B3D9 /* NotificationTests.swift in Sources */,
 				4124461AE801D5975E2CE19A /* SessionSettingsAppTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
