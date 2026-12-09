@@ -14,6 +14,8 @@ public enum CoordinatorError: Error, Sendable, Equatable, LocalizedError {
     case closed(featureId: Int64, status: FeatureStatus)
     /// The project uses worktrees and Claude Code hasn't been trusted in its repo: `claude --worktree` would exit.
     case untrustedWorkspace(path: String)
+    /// The feature has no worktree to clean up (it never ran in one, or it is gone).
+    case noWorktree(featureId: Int64)
 
     public var errorDescription: String? {
         switch self {
@@ -25,6 +27,7 @@ public enum CoordinatorError: Error, Sendable, Equatable, LocalizedError {
             "Feature #\(id) is \(status.title.lowercased()). Move it back to Ready before executing it."
         case .untrustedWorkspace(let path):
             "Claude Code hasn't been trusted in \(path) yet, and --worktree sessions need that. Use the project's \"Trust in Claude Code…\" action (or run claude there once and accept the trust dialog), then Execute again."
+        case .noWorktree(let id): "Feature #\(id) has no worktree to clean up."
         }
     }
 }
@@ -84,6 +87,12 @@ public final class ExecutionCoordinator {
     public private(set) var livenessKnown = false
     /// Whether Claude Code trusts a repo (`ClaudeTrust.isTrusted`); replaceable for tests.
     public var trustCheck: @Sendable (String) -> Bool = { ClaudeTrust.isTrusted($0) }
+    /// Finds and removes closed features' worktrees; replaceable for tests.
+    @ObservationIgnored public var worktreeCleaner = WorktreeCleaner()
+    /// Features whose PR merged while a session of theirs was open (or Ghostty couldn't be asked), in a project that
+    /// cleans up on merge. Their worktree is cleaned up at the first liveness refresh that finds no session. In memory
+    /// only.
+    public private(set) var pendingCleanups: Set<Int64> = []
     /// Called on the main actor for every `CoordinatorEvent`, as it happens.
     @ObservationIgnored public var onEvent: ((CoordinatorEvent) -> Void)?
     /// Bumped whenever a launch opens terminals, so a liveness poll that began before can tell it is stale.
@@ -359,6 +368,7 @@ public final class ExecutionCoordinator {
         }
         recordEndedRuns()
         await drainQueue()
+        await runPendingCleanups()
     }
 
     /// Marks every latest run whose terminal opened and is gone now as ended (`FeatureStore.endRun`), which notes
@@ -453,6 +463,7 @@ public final class ExecutionCoordinator {
                         try store.updateFeature(
                             id: id, FeatureChange(status: .done, prState: .merged, statusNote: "pull request merged"),
                             author: Self.author, onlyIf: unchanged)
+                        await cleanUpAfterMerge(featureId: id)
                     } catch let violation as DoneContractViolation {
                         // The project's contract wants more than a PR (e.g. a branch): record the state only.
                         try store.updateFeature(id: id, FeatureChange(prState: .merged), author: Self.author, onlyIf: unchanged)
@@ -472,6 +483,142 @@ public final class ExecutionCoordinator {
             } catch {
                 lastError = "#\(id): \(error.localizedDescription)"
             }
+        }
+    }
+
+    // MARK: - Worktree cleanup
+
+    /// Features a session holds: their latest run's terminal is open (Ghostty is asked now; a terminal the last poll
+    /// saw counts too), or they are starting or queued. Throws if Ghostty can't be asked.
+    private func sessionFeatureIds() async throws -> Set<Int64> {
+        let live = try await launcher.liveTerminalIds().union(liveTerminalIds)
+        var ids = starting.union(queue)
+        for (featureId, run) in try store.latestRuns() {
+            if let terminal = run.ghosttyTerminalId, live.contains(terminal) { ids.insert(featureId) }
+        }
+        return ids
+    }
+
+    /// Which features, and which worktrees, a session holds right now.
+    private struct SessionGuard {
+        var featureIds: Set<Int64>
+        var worktreeNames: Set<String>
+        /// Why sessions couldn't be listed. When set, nothing may be cleaned up.
+        var error: String?
+
+        /// A session holds the feature itself, or another feature's session runs in the same worktree.
+        func holds(featureId: Int64, worktree name: String?) -> Bool {
+            featureIds.contains(featureId) || name.map(worktreeNames.contains) == true
+        }
+    }
+
+    private func sessionGuard() async -> SessionGuard {
+        do {
+            let ids = try await sessionFeatureIds()
+            let runs = try store.latestRuns()
+            let names = ids.compactMap { runs[$0]?.worktreeName }.filter { !$0.isEmpty }
+            return SessionGuard(featureIds: ids, worktreeNames: Set(names), error: nil)
+        } catch {
+            return SessionGuard(featureIds: [], worktreeNames: [], error: error.localizedDescription)
+        }
+    }
+
+    /// Removes a done or dropped feature's worktree (and, if the project says so, its merged branch), unless a session
+    /// of it is open or it has uncommitted changes. Notes the outcome on the feature and returns it; `report.blocker`
+    /// says why the worktree was kept. Throws `CoordinatorError.noWorktree` if it has none.
+    @discardableResult
+    public func cleanUpWorktree(featureId: Int64) async throws -> WorktreeCleanupReport {
+        guard let detail = try store.detail(featureId: featureId) else { throw StoreError.noSuchFeature(featureId) }
+        guard let report = await cleanUp(detail) else { throw CoordinatorError.noWorktree(featureId: featureId) }
+        return report
+    }
+
+    /// The project's done and dropped features that still have a worktree, each with what would keep it.
+    public func planWorktreeCleanup(projectId: Int64) async throws -> WorktreeCleanupPlan {
+        guard let project = try store.project(id: projectId) else { throw StoreError.noSuchProject(projectId) }
+        let sessions = await sessionGuard()
+        var candidates: [WorktreeCandidate] = []
+        for feature in try store.features(projectId: projectId, statuses: [.done, .dropped]) {
+            guard let id = feature.id else { continue }
+            let runs = try store.runs(featureId: id)
+            let name = WorktreeCleaner.worktreeName(runs: runs)
+            if let candidate = await worktreeCleaner.inspect(
+                feature: feature, project: project, runs: runs,
+                hasSession: sessions.holds(featureId: id, worktree: name), livenessError: sessions.error)
+            {
+                candidates.append(candidate)
+            }
+        }
+        return WorktreeCleanupPlan(
+            projectId: projectId, projectName: project.name, deletesMergedBranches: project.deleteMergedBranch,
+            candidates: candidates)
+    }
+
+    /// Cleans up the plan's removable worktrees, each one checked again first (status, session, uncommitted changes).
+    /// Notes each outcome on its feature.
+    @discardableResult
+    public func cleanUpWorktrees(_ plan: WorktreeCleanupPlan) async -> [WorktreeCleanupReport] {
+        var reports: [WorktreeCleanupReport] = []
+        for candidate in plan.toRemove {
+            guard let detail = try? store.detail(featureId: candidate.featureId),
+                let report = await cleanUp(detail)
+            else { continue }
+            reports.append(report)
+        }
+        return reports
+    }
+
+    /// Inspects and cleans up the feature's worktree after a fresh session check, and notes the outcome.
+    @discardableResult
+    private func cleanUp(_ detail: FeatureDetail) async -> WorktreeCleanupReport? {
+        let id = detail.feature.id ?? 0
+        let sessions = await sessionGuard()
+        let report = await worktreeCleaner.cleanUp(
+            feature: detail.feature, project: detail.project, runs: detail.runs,
+            hasSession: sessions.holds(featureId: id, worktree: WorktreeCleaner.worktreeName(runs: detail.runs)),
+            livenessError: sessions.error, deleteBranch: detail.project.deleteMergedBranch)
+        if let report {
+            _ = try? store.addNote(featureId: id, author: Self.author, kind: .note, body: report.summary)
+        }
+        return report
+    }
+
+    /// After a merge moved the feature to done: cleans up its worktree if the project says so. While a session of it
+    /// is open (or Ghostty can't be asked) it waits in `pendingCleanups` instead.
+    private func cleanUpAfterMerge(featureId: Int64) async {
+        guard let detail = try? store.detail(featureId: featureId), detail.project.cleanUpOnMerge,
+            let name = WorktreeCleaner.worktreeName(runs: detail.runs),
+            ClaudeCommand.directoryExists(WorktreeCleaner.path(repo: detail.project.repoPath, name: name))
+        else { return }
+        let sessions = await sessionGuard()
+        if sessions.error != nil || sessions.holds(featureId: featureId, worktree: name) {
+            if pendingCleanups.insert(featureId).inserted, sessions.error == nil {
+                _ = try? store.addNote(
+                    featureId: featureId, author: Self.author, kind: .note,
+                    body: "Worktree \(name) is kept while its session is open; Foreman removes it once the terminal closes.")
+            }
+            return
+        }
+        await cleanUp(detail)
+    }
+
+    /// Cleans up the worktrees waiting for their session to end, once it has. One whose feature left `done` (or whose
+    /// project stopped cleaning up on merge) leaves the wait untouched.
+    private func runPendingCleanups() async {
+        guard !pendingCleanups.isEmpty else { return }
+        let sessions = await sessionGuard()
+        guard sessions.error == nil else { return }
+        for featureId in pendingCleanups.sorted() {
+            guard let detail = try? store.detail(featureId: featureId), detail.feature.status == .done,
+                detail.project.cleanUpOnMerge
+            else {
+                pendingCleanups.remove(featureId)
+                continue
+            }
+            guard !sessions.holds(featureId: featureId, worktree: WorktreeCleaner.worktreeName(runs: detail.runs))
+            else { continue }
+            pendingCleanups.remove(featureId)
+            await cleanUp(detail)
         }
     }
 

@@ -35,6 +35,10 @@ struct FeatureListView: View {
                 .disabled(!model.canExecute(selection: ids))
                 if ids.count == 1, let id = ids.first {
                     Divider()
+                    if model.feature(id: id)?.status.isClosed == true, model.hasWorktree(id) {
+                        Button("Clean Up Worktree") { model.cleanUpWorktree(featureId: id) }
+                            .disabled(model.worktreeCleanupRefusal(id) != nil)
+                    }
                     Button("Drop") { model.drop(featureId: id) }
                 }
             }
