@@ -1,0 +1,132 @@
+import ForemanStore
+
+/// One MCP tool: its name, description and JSON Schema for the arguments.
+public struct ToolSpec: Sendable, Hashable {
+    public let name: String
+    public let description: String
+    public let schema: JSONValue
+
+    public init(name: String, description: String, properties: [String: JSONValue], required: [String] = []) {
+        self.name = name
+        self.description = description
+        var schema: [String: JSONValue] = [
+            "type": "object",
+            "properties": .object(properties),
+            "additionalProperties": false,
+        ]
+        if !required.isEmpty { schema["required"] = .array(required.map { .string($0) }) }
+        self.schema = .object(schema)
+    }
+
+    /// The argument names the schema allows.
+    var argumentNames: Set<String> {
+        guard case .object(let s) = schema, case .object(let props)? = s["properties"] else { return [] }
+        return Set(props.keys)
+    }
+}
+
+private func prop(_ type: String, _ description: String) -> JSONValue {
+    ["type": .string(type), "description": .string(description)]
+}
+
+private func enumProp(_ values: [String], _ description: String) -> JSONValue {
+    ["type": "string", "enum": .array(values.map { .string($0) }), "description": .string(description)]
+}
+
+private let allStatuses = FeatureStatus.allCases.map(\.rawValue)
+
+private let idProp = prop(
+    "integer", "Feature id. Defaults to $FOREMAN_FEATURE_ID, the feature this session was started on.")
+
+private let projectProp: JSONValue = [
+    "type": ["integer", "string"],
+    "description": "Project id or name. Defaults to the project whose repo contains the current directory (worktrees count).",
+]
+
+extension ForemanSession {
+    public static let toolSpecs: [ToolSpec] = [
+        ToolSpec(
+            name: "list_projects",
+            description: "List the repos Foreman tracks, with their definition of done and feature counts by status.",
+            properties: [:]),
+        ToolSpec(
+            name: "list_features",
+            description: """
+                List features as compact rows (id, title, status, priority, project, branch, pr_url). \
+                Without `project`, lists the current repo's features, or every project's if the current directory \
+                isn't a tracked repo.
+                """,
+            properties: [
+                "project": projectProp,
+                "status": [
+                    "anyOf": [
+                        enumProp(allStatuses, "One status."),
+                        ["type": "array", "items": enumProp(allStatuses, "A status.")],
+                    ],
+                    "description": "Only features with this status (or any of these statuses).",
+                ],
+            ]),
+        ToolSpec(
+            name: "get_feature",
+            description: """
+                Everything about one feature: its spec (body), acceptance criteria, status, branch and PR, the \
+                project's name and repo, the notes, the runs, and the definition of done as markdown.
+                """,
+            properties: ["id": idProp]),
+        ToolSpec(
+            name: "create_feature",
+            description: """
+                File a new feature (status idea or ready). Use it for work you discover that is outside the current \
+                feature's scope, instead of widening the scope. Defaults to the current repo's project.
+                """,
+            properties: [
+                "title": prop("string", "Short imperative title."),
+                "body": prop("string", "Markdown spec: what and why, with enough context to start cold."),
+                "acceptance": prop("string", "Markdown acceptance criteria."),
+                "priority": prop("integer", "Higher is more important. 0 (the default) is normal."),
+                "status": enumProp(["idea", "ready"], "idea (default) or ready."),
+                "project": projectProp,
+            ],
+            required: ["title"]),
+        ToolSpec(
+            name: "update_feature",
+            description: """
+                Change a feature's fields and/or status. Status changes are logged automatically, with `note` \
+                appended. Moving to review or done must satisfy the project's definition of done: for a pr project, \
+                send branch, pr_url and status "review" together in one call once the PR is open.
+                """,
+            properties: [
+                "id": idProp,
+                "status": enumProp(allStatuses, "New status."),
+                "title": prop("string", "New title."),
+                "body": prop("string", "New markdown spec (replaces the old one)."),
+                "acceptance": prop("string", "New acceptance criteria (replaces the old ones)."),
+                "priority": prop("integer", "New priority."),
+                "branch": prop("string", "The git branch the work is on."),
+                "pr_url": prop("string", "The pull request URL."),
+                "note": prop(
+                    "string",
+                    "Why: appended to the status-change note. Without a status change it is added as a plain note."),
+            ]),
+        ToolSpec(
+            name: "add_note",
+            description: """
+                Add a note to a feature. Use kind progress at milestones, and question for anything blocking that \
+                needs the human (then carry on with what you can, or stop).
+                """,
+            properties: [
+                "id": idProp,
+                "body": prop("string", "Markdown text."),
+                "kind": enumProp(["note", "progress", "question"], "note (default), progress or question."),
+            ],
+            required: ["body"]),
+        ToolSpec(
+            name: "add_project",
+            description: "Start tracking a git repo as a Foreman project. Defaults to the current repo's main checkout.",
+            properties: [
+                "repo_path": prop(
+                    "string", "Path inside the repo; its main checkout is recorded. Defaults to the current directory."),
+                "name": prop("string", "Display name. Defaults to the repo folder's name."),
+            ]),
+    ]
+}

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "foreman",
+  "description": "Local marketplace for the Foreman Claude Code plugin.",
+  "owner": {
+    "name": "Foreman"
+  },
+  "plugins": [
+    {
+      "name": "foreman",
+      "description": "Read and update Foreman features from Claude Code: MCP tools, the feature-lifecycle skill and a SessionStart briefing.",
+      "source": "./plugin",
+      "category": "productivity"
+    }
+  ]
+}

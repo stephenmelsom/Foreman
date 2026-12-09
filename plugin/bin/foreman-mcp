@@ -1,0 +1,12 @@
+#!/bin/sh
+# Launches the foreman-mcp binary: $FOREMAN_MCP_BIN if set (development builds), otherwise the copy embedded in
+# the installed app. All arguments pass through (no arguments: the MCP server; `context`: the session briefing).
+if [ -n "$FOREMAN_MCP_BIN" ]; then
+    exec "$FOREMAN_MCP_BIN" "$@"
+fi
+APP_BIN="/Applications/Foreman.app/Contents/Helpers/foreman-mcp"
+if [ -x "$APP_BIN" ]; then
+    exec "$APP_BIN" "$@"
+fi
+echo "foreman: can't find foreman-mcp. Install Foreman.app in /Applications (scripts/install.sh), or set FOREMAN_MCP_BIN to a foreman-mcp binary." >&2
+exit 1
