@@ -1,0 +1,69 @@
+import ForemanLaunch
+import ForemanStore
+import Foundation
+
+/// How the app wires its dependencies. Release builds always use the real launcher, checker and refresh.
+///
+/// Debug builds read these launch arguments (`open … --args -ForemanFakes YES`) or environment variables:
+/// - `-ForemanFakes YES` / `FOREMAN_FAKES=1`: use `FakeLauncher` and `FakePRStatusChecker` instead of Ghostty and `gh`.
+///   Also turns the background refresh off and simulates liveness (see below) unless those are set explicitly.
+/// - `-ForemanBackgroundRefresh YES|NO` / `FOREMAN_BACKGROUND_REFRESH=1|0`: run `coordinator.runBackgroundRefresh()`.
+/// - `-ForemanSimulateLiveness YES|NO` / `FOREMAN_SIMULATE_LIVENESS=1|0`: treat in-progress features that have a run
+///   as live instead of asking `coordinator.isLive`, so the UI can show live rows without the coordinator.
+/// - `-ForemanSeedDemo YES` / `FOREMAN_SEED_DEMO=1`: fill an empty database with demo projects and features.
+/// - `-ForemanSelect 3` or `-ForemanSelect 3,5`: select these feature ids at launch (for screenshots).
+/// - `-ForemanShowSheet new|settings|sendBack|bulk`: open that sheet at launch (settings: the first project;
+///   sendBack: the selected feature; bulk: a preview plan built from the selection without the coordinator).
+struct AppConfiguration: Sendable {
+    var useFakes = false
+    var backgroundRefresh = true
+    var watchChanges = true
+    var simulateLiveness = false
+    var seedDemo = false
+    var initialSelection: Set<Int64> = []
+    var initialSheet: String?
+
+    static let live = AppConfiguration()
+
+    /// For tests: no background work at all, liveness supplied by the test.
+    static let testing = AppConfiguration(
+        useFakes: true, backgroundRefresh: false, watchChanges: false, simulateLiveness: false, seedDemo: false)
+
+    static func fromProcess(
+        arguments: UserDefaults = .standard,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> AppConfiguration {
+        var config = AppConfiguration.live
+        #if DEBUG
+            func flag(_ argument: String, _ variable: String) -> Bool? {
+                if arguments.object(forKey: argument) != nil { return arguments.bool(forKey: argument) }
+                if let value = environment[variable]?.lowercased(), !value.isEmpty {
+                    return ["1", "yes", "true"].contains(value)
+                }
+                return nil
+            }
+            config.useFakes = flag("ForemanFakes", "FOREMAN_FAKES") ?? false
+            config.backgroundRefresh = flag("ForemanBackgroundRefresh", "FOREMAN_BACKGROUND_REFRESH") ?? !config.useFakes
+            config.simulateLiveness = flag("ForemanSimulateLiveness", "FOREMAN_SIMULATE_LIVENESS") ?? config.useFakes
+            config.seedDemo = flag("ForemanSeedDemo", "FOREMAN_SEED_DEMO") ?? false
+            config.initialSheet = arguments.string(forKey: "ForemanShowSheet")
+            let select = arguments.string(forKey: "ForemanSelect") ?? ""
+            config.initialSelection = Set(select.split(separator: ",").compactMap { Int64($0.trimmingCharacters(in: .whitespaces)) })
+        #endif
+        return config
+    }
+
+    func makeLauncher() -> any TerminalLauncher {
+        #if DEBUG
+            if useFakes { return FakeLauncher() }
+        #endif
+        return GhosttyLauncher()
+    }
+
+    func makePRChecker() -> any PRStatusChecker {
+        #if DEBUG
+            if useFakes { return FakePRStatusChecker() }
+        #endif
+        return GitHubCLIStatusChecker()
+    }
+}
