@@ -40,6 +40,20 @@ struct FeatureDetailView: View {
                     }
                 }
                 LabeledContent("Project", value: detail.project.name)
+                let layers = model.settingLayers(feature: feature, projectId: feature.projectId)
+                LabeledContent("Model") {
+                    CommittingModelField(
+                        stored: feature.model ?? "",
+                        placeholder: inheritedPrompt(layers.model, below: .feature) { $0 }
+                    ) { [model, featureId] text in
+                        model.updateFeature(id: featureId, FeatureChange(model: text))
+                    }
+                }
+                LabeledContent("Effort") {
+                    EffortPicker(
+                        effort: effortBinding,
+                        placeholder: inheritedPrompt(layers.effort, below: .feature, describe: \.rawValue))
+                }
                 BranchAndPRRows(feature: feature)
             }
 
@@ -95,6 +109,12 @@ struct FeatureDetailView: View {
         Binding(
             get: { feature.status },
             set: { model.setStatus(featureId: featureId, to: $0) })
+    }
+
+    private var effortBinding: Binding<ClaudeEffort?> {
+        Binding(
+            get: { feature.effort },
+            set: { model.updateFeature(id: featureId, FeatureChange(effort: $0, clearEffort: $0 == nil)) })
     }
 
     private var priorityBinding: Binding<Int> {
@@ -323,6 +343,14 @@ private struct RunRow: View {
                 .buttonStyle(.borderless)
                 .help("Copy session id")
             }
+            let settings = [run.model, run.effort.map { "\($0.rawValue) effort" }].compactMap(\.self)
+            Label(
+                settings.isEmpty ? "Claude's defaults" : settings.joined(separator: " · "),
+                systemImage: "cpu"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .help("The --model and --effort this session started with. Resume keeps them.")
             if let worktree = run.worktreeName {
                 Label(worktree, systemImage: "arrow.triangle.branch")
                     .font(.caption)

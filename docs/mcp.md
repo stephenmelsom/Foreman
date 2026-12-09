@@ -26,13 +26,26 @@ rejected.
 |---|---|---|
 | `list_projects` | none | Rows: `id`, `name`, `repo_path`, `done_kind`, `use_worktree`, `max_parallel`, `features` (count per status). |
 | `list_features` | `project` (id or name; default: the cwd's project, or all projects if the cwd isn't in one), `status` (a status or an array of them) | Rows: `id`, `title`, `status`, `priority`, `project`, `branch`, `pr_url`, sorted by status, then priority. |
-| `get_feature` | `id` (default `$FOREMAN_FEATURE_ID`) | `feature`, `project` (`id`, `name`, `repo_path`, `done_kind`), `notes`, `runs`, `done_contract` (markdown). |
-| `create_feature` | `title` (required), `body`, `acceptance`, `priority` (default 0), `status` (`idea` (default) or `ready`), `project` (default: the cwd's project) | The new feature. `created_by` is `claude`. |
-| `update_feature` | `id` (default env), `status`, `title`, `body`, `acceptance`, `priority`, `branch`, `pr_url`, `note` | The updated feature. Always enforces the done contract (see below). `note` is appended to the automatic status-change note; without a status change it is saved as a plain `note`. |
+| `get_feature` | `id` (default `$FOREMAN_FEATURE_ID`) | `feature` (with its `model`/`effort` overrides, when set), `project` (`id`, `name`, `repo_path`, `done_kind`, and `model`/`effort` when set), `notes`, `runs` (each with the `model`/`effort` it started with, when any), `done_contract` (markdown). |
+| `create_feature` | `title` (required), `body`, `acceptance`, `priority` (default 0), `status` (`idea` (default) or `ready`), `project` (default: the cwd's project), `model`, `effort` | The new feature. `created_by` is `claude`. |
+| `update_feature` | `id` (default env), `status`, `title`, `body`, `acceptance`, `priority`, `branch`, `pr_url`, `model`, `effort`, `note` | The updated feature. Always enforces the done contract (see below). `note` is appended to the automatic status-change note; without a status change it is saved as a plain `note`. An empty `model` or `effort` clears that override. |
 | `add_note` | `id` (default env), `body` (required), `kind` (`note` (default), `progress`, `question`) | Confirmation with the note id and author. |
 | `add_project` | `repo_path` (default: the cwd), `name` (default: the repo folder's name) | The new project. The main checkout is recorded, even when the path is in a linked worktree. |
-| `get_project` | `project` (id or name; default: the cwd's project) | The project's settings: repo path, `use_worktree`, `extra_claude_args`, `done_kind`, `done_checklist`, `max_parallel`. |
-| `update_project` | `project` (default: the cwd's project), any of `name`, `use_worktree`, `extra_claude_args`, `done_kind` (`pr`/`commit`/`manual`), `done_checklist` (empty resets to the default), `max_parallel` (1–16) | The updated project. Only the fields passed change. |
+| `get_project` | `project` (id or name; default: the cwd's project) | The project's settings: repo path, `use_worktree`, `model`, `effort` (when set), `extra_claude_args`, `done_kind`, `done_checklist`, `max_parallel`. |
+| `update_project` | `project` (default: the cwd's project), any of `name`, `use_worktree`, `model`, `effort` (empty clears either), `extra_claude_args`, `done_kind` (`pr`/`commit`/`manual`), `done_checklist` (empty resets to the default), `max_parallel` (1–16) | The updated project. Only the fields passed change. Notes when `extra_claude_args` holds a `--model`/`--effort`. |
+
+### Model and effort
+
+`model` is free text: an alias (`opus`, `sonnet`, `haiku`, `fable`) or a full model id. It is trimmed, and blank
+means unset. `effort` is one of `low`, `medium`, `high`, `xhigh`, `max` (`claude --effort`), case-insensitive. Any
+other value is an error.
+
+Execute resolves each setting on its own, in the order feature > bulk Execute batch override > project > the app's
+global default (Settings) > none. The resolver is `SettingLayers` / `SessionSettings.resolve` in `ForemanStore`. A
+resolved value is passed as `--model` / `--effort`, and the same option in the project's `extra_claude_args` is then
+dropped. An unset one passes no flag, so with nothing set the command line is the same as before these settings
+existed. Each run records what it started with (`runs.model`, `runs.effort`). Resume passes those recorded values, not
+the current settings.
 
 Statuses on the wire are the raw values `idea`, `ready`, `in_progress`, `review`, `done`, `dropped`.
 

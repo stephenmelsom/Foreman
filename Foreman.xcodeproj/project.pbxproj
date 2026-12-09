@@ -17,6 +17,7 @@
 		327806D0E8C6ED11C0DC557B /* ForemanLaunch in Frameworks */ = {isa = PBXBuildFile; productRef = 3663F9D32D6F30C6E0654BA4 /* ForemanLaunch */; };
 		3A7B43097E64FC74D3FEAB6D /* Editors.swift in Sources */ = {isa = PBXBuildFile; fileRef = D599702257CB863BDD95D77A /* Editors.swift */; };
 		3DC69B1E19B0F520C14C1AF6 /* EditDraftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A9D7BEC75382618E1F4E98D /* EditDraftTests.swift */; };
+		4124461AE801D5975E2CE19A /* SessionSettingsAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC5C30D5E2F9CD533CCBF3B6 /* SessionSettingsAppTests.swift */; };
 		4CD66A47728099D0AC1B840C /* DebugSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63459F3B1946C444D040BC99 /* DebugSheets.swift */; };
 		4F10F50D053077260CA88C35 /* FeatureQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D94A9C83130293F6D401C50C /* FeatureQuery.swift */; };
 		55ABE9914E1F172139492A37 /* FeatureQueryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBBBB110E396266EDF817BD1 /* FeatureQueryTests.swift */; };
@@ -26,6 +27,7 @@
 		A9F228D4BF2319D0569566D3 /* Badges.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5484FA6D659A15F28665E93 /* Badges.swift */; };
 		AF19D2412AA06F57F73C33C1 /* AppConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78D93C30EC54B2464F33714D /* AppConfiguration.swift */; };
 		B4A35BEDF946C86685F2AD31 /* ForemanStore in Frameworks */ = {isa = PBXBuildFile; productRef = F6E44767FE132ED916FAB835 /* ForemanStore */; };
+		C3401A9575A349C75F8E6C04 /* ModelField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 870E6782872729D636B29CFA /* ModelField.swift */; };
 		D43F5569A0AF2D5477988E74 /* FeatureListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD0B1F17E2875E29DE33E23B /* FeatureListView.swift */; };
 		D88C2388119B0B333AE26B67 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 795B2570A393E6FDDAA25191 /* RootView.swift */; };
 		D89B48179B07337C04F6C398 /* MultiSelectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA6A85D9E65BDD1AA70D2426 /* MultiSelectionView.swift */; };
@@ -65,6 +67,7 @@
 		795B2570A393E6FDDAA25191 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		7D9F202280C03B3299CFFA91 /* ForemanTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ForemanTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		831C05DAB4340530358A92AA /* EditDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditDraft.swift; sourceTree = "<group>"; };
+		870E6782872729D636B29CFA /* ModelField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelField.swift; sourceTree = "<group>"; };
 		88A00DDCC8D4FC18341AAE8A /* NewFeatureSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewFeatureSheet.swift; sourceTree = "<group>"; };
 		8A1046506AE932EA2D359C9A /* ForemanKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ForemanKit; path = Packages/ForemanKit; sourceTree = SOURCE_ROOT; };
 		8CBE2197734A300B6FCC3145 /* SendBackSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SendBackSheet.swift; sourceTree = "<group>"; };
@@ -77,6 +80,7 @@
 		D599702257CB863BDD95D77A /* Editors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Editors.swift; sourceTree = "<group>"; };
 		D94A9C83130293F6D401C50C /* FeatureQuery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureQuery.swift; sourceTree = "<group>"; };
 		DA6A85D9E65BDD1AA70D2426 /* MultiSelectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MultiSelectionView.swift; sourceTree = "<group>"; };
+		DC5C30D5E2F9CD533CCBF3B6 /* SessionSettingsAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSettingsAppTests.swift; sourceTree = "<group>"; };
 		DD76F181D1EF58EFDD1AAA86 /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
 		E6BA78E04AFF076AA771787B /* Foreman.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Foreman.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		EBBBB110E396266EDF817BD1 /* FeatureQueryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureQueryTests.swift; sourceTree = "<group>"; };
@@ -112,6 +116,7 @@
 				D599702257CB863BDD95D77A /* Editors.swift */,
 				A86989F14E4816A75B1EF548 /* FeatureDetailView.swift */,
 				AD0B1F17E2875E29DE33E23B /* FeatureListView.swift */,
+				870E6782872729D636B29CFA /* ModelField.swift */,
 				DA6A85D9E65BDD1AA70D2426 /* MultiSelectionView.swift */,
 				A887EF9763B639B4FFD5E26B /* Notes.swift */,
 				795B2570A393E6FDDAA25191 /* RootView.swift */,
@@ -209,6 +214,7 @@
 				60E414DA29700530C5EE63A3 /* ExecuteGuardTests.swift */,
 				6D8CAF8C8C28728995101FE7 /* ExecuteIntegrationTests.swift */,
 				EBBBB110E396266EDF817BD1 /* FeatureQueryTests.swift */,
+				DC5C30D5E2F9CD533CCBF3B6 /* SessionSettingsAppTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -317,6 +323,7 @@
 				D43F5569A0AF2D5477988E74 /* FeatureListView.swift in Sources */,
 				4F10F50D053077260CA88C35 /* FeatureQuery.swift in Sources */,
 				FB320162FEA76B887F6A1F4B /* ForemanApp.swift in Sources */,
+				C3401A9575A349C75F8E6C04 /* ModelField.swift in Sources */,
 				D89B48179B07337C04F6C398 /* MultiSelectionView.swift in Sources */,
 				09636C6A5690D41866538CBA /* NewFeatureSheet.swift in Sources */,
 				F117B6A945717AC6305522ED /* Notes.swift in Sources */,
@@ -338,6 +345,7 @@
 				10FB06B448D398CE0459109E /* ExecuteGuardTests.swift in Sources */,
 				E7F6AB78F8D9BB057ED3BD69 /* ExecuteIntegrationTests.swift in Sources */,
 				55ABE9914E1F172139492A37 /* FeatureQueryTests.swift in Sources */,
+				4124461AE801D5975E2CE19A /* SessionSettingsAppTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

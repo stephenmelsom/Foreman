@@ -62,6 +62,16 @@ struct Arguments {
         throw ToolError("`\(key)` must be true or false, not \(value.typeName).")
     }
 
+    /// An effort level. Nil when absent; `.some(nil)` when passed blank (clear the setting).
+    func effort(_ key: String) throws -> ClaudeEffort?? {
+        guard let raw = try string(key) else { return nil }
+        do {
+            return .some(try ClaudeEffort.parse(raw))
+        } catch let error as ClaudeEffort.InvalidEffort {
+            throw ToolError("`\(key)`: \(error.errorDescription ?? "unknown effort")")
+        }
+    }
+
     func status(_ key: String) throws -> FeatureStatus? {
         guard let raw = try string(key) else { return nil }
         return try Self.parseStatus(raw, key: key)

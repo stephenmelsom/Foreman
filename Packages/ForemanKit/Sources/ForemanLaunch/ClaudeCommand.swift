@@ -11,22 +11,48 @@ public enum ClaudeCommand {
     /// full title with `get_feature`, so the line stays short however long the title is.
     public static let titleLimit = 120
 
-    /// `env FOREMAN_…=… claude <extra> --dangerously-skip-permissions [--worktree <name>] -n '<name>'
-    /// --session-id <uuid> '<prompt>'` in `project.repoPath`.
+    /// The settings a session of `feature` runs with. Each one (model, effort) is the first set of the feature's
+    /// own, the bulk Execute's override (`batch`), the project's, and the app's global default (`global`); see
+    /// `SessionSettings.resolve`. Unset ones pass no flag, so claude uses its own default. Blank or control-only
+    /// models count as unset; the model is sanitized.
+    public static func resolveSettings(
+        feature: Feature, batch: SessionSettings = .none, project: Project, global: SessionSettings = .none
+    ) -> SessionSettings {
+        SessionSettings.resolve(
+            feature: launchable(feature.sessionSettings), batch: launchable(batch),
+            project: launchable(project.sessionSettings), global: launchable(global))
+    }
+
+    /// `settings` with its model sanitized (and dropped if that leaves nothing).
+    static func launchable(_ settings: SessionSettings) -> SessionSettings {
+        SessionSettings(model: settings.model.map(sanitize), effort: settings.effort)
+    }
+
+    /// `env FOREMAN_…=… claude <extra> [--model <model>] [--effort <effort>] --dangerously-skip-permissions
+    /// [--worktree <name>] -n '<name>' --session-id <uuid> '<prompt>'` in `project.repoPath`.
     ///
     /// The variables go on the command (through `env`), not on the terminal, so they end with the claude process.
     /// The extra args come first: one of them may take several values (`--add-dir a b`), and must not swallow the
     /// prompt, which directly follows the single-value `--session-id`.
     ///
-    /// - Parameter worktreeName: the worktree to use instead of `feature.worktreeName` (a re-executed feature keeps
-    ///   its first run's worktree, even after a rename). Ignored when the project doesn't use worktrees.
+    /// The model and effort are `resolveSettings(…)`. For each one that is set, the same option in the project's extra
+    /// args is dropped, so the explicit setting wins. With neither, the line is exactly what it was before them.
+    ///
+    /// - Parameters:
+    ///   - worktreeName: the worktree to use instead of `feature.worktreeName` (a re-executed feature keeps its first
+    ///     run's worktree, even after a rename). Ignored when the project doesn't use worktrees.
+    ///   - batch: a bulk Execute's overrides (below the feature's own).
+    ///   - global: the app's global defaults (below the project's).
     public static func start(
-        feature: Feature, project: Project, sessionId: UUID, databasePath: String, worktreeName: String? = nil
+        feature: Feature, project: Project, sessionId: UUID, databasePath: String, worktreeName: String? = nil,
+        batch: SessionSettings = .none, global: SessionSettings = .none
     ) -> LaunchSpec {
         let id = feature.id ?? 0
         let session = sessionId.uuidString.lowercased()
         let environment = environment(featureId: id, sessionId: session, databasePath: databasePath)
-        var words = envWords(environment) + ["claude"] + extraWords(project)
+        let settings = resolveSettings(feature: feature, batch: batch, project: project, global: global)
+        var words = envWords(environment) + ["claude"] + extraWords(project, settings: settings)
+            + settingWords(settings)
         words.append("--dangerously-skip-permissions")
         if project.useWorktree {
             let name = worktreeName.map(sanitize).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
@@ -42,22 +68,36 @@ public enum ClaudeCommand {
             tabTitle: tabTitle(feature),
             workingDirectory: project.repoPath,
             commandLine: line(words),
-            environment: environment)
+            environment: environment,
+            settings: settings)
     }
 
-    /// `env FOREMAN_…=… claude <extra> --dangerously-skip-permissions --resume <uuid>` in the run's worktree (if it
-    /// exists) or its working directory.
+    /// `env FOREMAN_…=… claude <extra> [--model <m>] [--effort <e>] --dangerously-skip-permissions --resume <uuid>`
+    /// in the run's worktree (if it exists) or its working directory.
+    ///
+    /// The model and effort are the ones the run recorded, whatever the settings say now, so a resumed session doesn't
+    /// switch. A run without them gets no flags, as before.
     public static func resume(run: Run, feature: Feature, project: Project, databasePath: String) -> LaunchSpec {
         let id = feature.id ?? run.featureId
         let environment = environment(featureId: id, sessionId: run.sessionId, databasePath: databasePath)
-        let words = envWords(environment) + ["claude"] + extraWords(project)
+        let settings = launchable(run.sessionSettings)
+        let words = envWords(environment) + ["claude"] + extraWords(project, settings: settings) + settingWords(settings)
             + ["--dangerously-skip-permissions", "--resume", shellArgument(sanitize(run.sessionId))]
         return LaunchSpec(
             featureId: id,
             tabTitle: tabTitle(feature),
             workingDirectory: resumeDirectory(run: run, project: project),
             commandLine: line(words),
-            environment: environment)
+            environment: environment,
+            settings: settings)
+    }
+
+    /// `--model <model>` (quoted if it needs it) and `--effort <effort>`, for those that are set.
+    static func settingWords(_ settings: SessionSettings) -> [String] {
+        var words: [String] = []
+        if let model = settings.model { words += ["--model", shellArgument(model)] }
+        if let effort = settings.effort { words += ["--effort", effort.rawValue] }
+        return words
     }
 
     /// `env 'FOREMAN_FEATURE_ID=…' 'FOREMAN_SESSION_ID=…' 'FOREMAN_DB=…'` (each word quoted only if it needs it).
@@ -67,8 +107,12 @@ public enum ClaudeCommand {
     }
 
     /// The project's extra args as typed (they are shell syntax, quoting included), sanitized; none if blank.
-    static func extraWords(_ project: Project) -> [String] {
-        let extra = sanitize(project.extraClaudeArgs).trimmingCharacters(in: .whitespaces)
+    /// For each setting the line passes itself, the extra args' copies of that option are dropped.
+    static func extraWords(_ project: Project, settings: SessionSettings = .none) -> [String] {
+        var extra = sanitize(project.extraClaudeArgs)
+        if settings.model != nil { extra = ClaudeOptions.extract("--model", fromExtraArgs: extra).remaining }
+        if settings.effort != nil { extra = ClaudeOptions.extract("--effort", fromExtraArgs: extra).remaining }
+        extra = extra.trimmingCharacters(in: .whitespaces)
         return extra.isEmpty ? [] : [extra]
     }
 

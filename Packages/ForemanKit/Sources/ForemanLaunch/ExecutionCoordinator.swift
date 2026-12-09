@@ -48,6 +48,10 @@ public final class ExecutionCoordinator {
 
     /// Feature ids waiting for a free slot, in start order. In memory only: lost when the app quits.
     public private(set) var queue: [Int64] = []
+    /// The bulk Execute overrides (model, effort) of queued features that had any, applied when they start.
+    public private(set) var queuedSettings: [Int64: SessionSettings] = [:]
+    /// The app's global defaults (Settings), read at every start.
+    public var globalSettings: @MainActor () -> SessionSettings = { .none }
     /// Terminal ids Ghostty reported at the last `refreshLiveness()` (plus the ones opened since).
     public private(set) var liveTerminalIds: Set<String> = []
     /// The last error from a background refresh, for the UI to show.
@@ -158,14 +162,18 @@ public final class ExecutionCoordinator {
 
     /// Starts `plan.toStart` (one new Ghostty window when there are two or more, else a tab) and queues `plan.toQueue`.
     /// Features of `toStart` that are live, starting or closed by now are left out.
-    public func execute(_ plan: BatchPlan) async throws {
+    ///
+    /// - Parameter settings: the batch's overrides, for every feature that doesn't set them itself (queued ones too,
+    ///   when they start).
+    public func execute(_ plan: BatchPlan, settings: SessionSettings = .none) async throws {
         for feature in plan.toQueue {
             if let id = feature.id, !queue.contains(id), !starting.contains(id), !isLive(featureId: id) {
                 queue.append(id)
+                if !settings.isEmpty { queuedSettings[id] = settings }
             }
         }
         guard !plan.toStart.isEmpty else { return }
-        try await start(plan.toStart, newWindow: plan.toStart.count >= 2)
+        try await start(plan.toStart, newWindow: plan.toStart.count >= 2, batch: settings)
     }
 
     /// Execute one feature now, ignoring the parallel cap. A queued feature leaves the queue.
@@ -192,7 +200,7 @@ public final class ExecutionCoordinator {
     /// the terminal ids. On failure, notes the failure on every feature whose tab didn't open and rethrows.
     /// Features that are live, starting or closed (as stored now) are skipped. The rest are `starting` until the
     /// launcher returns.
-    private func start(_ features: [Feature], newWindow: Bool) async throws {
+    private func start(_ features: [Feature], newWindow: Bool, batch: SessionSettings = .none) async throws {
         // The plan may be a moment old: use the stored status and title.
         var fresh: [Feature] = []
         for planned in features {
@@ -209,6 +217,7 @@ public final class ExecutionCoordinator {
 
         var specs: [LaunchSpec] = []
         var runs: [Int64: Run] = [:]
+        let global = globalSettings()
         for feature in fresh {
             let id = feature.id ?? 0
             guard let project = try store.project(id: feature.projectId) else {
@@ -217,13 +226,16 @@ public final class ExecutionCoordinator {
             // A re-executed feature keeps its first worktree, even if its title (and so its slug) changed since.
             let worktree = project.useWorktree ? try previousWorktreeName(featureId: id) ?? feature.worktreeName : nil
             let spec = ClaudeCommand.start(
-                feature: feature, project: project, sessionId: UUID(), databasePath: store.path, worktreeName: worktree)
+                feature: feature, project: project, sessionId: UUID(), databasePath: store.path, worktreeName: worktree,
+                batch: batch, global: global)
             let run = try store.addRun(
                 Run(
                     featureId: id,
                     sessionId: spec.environment[ClaudeCommand.sessionIdKey] ?? "",
                     worktreeName: worktree,
-                    workingDirectory: project.repoPath))
+                    workingDirectory: project.repoPath,
+                    model: spec.settings.model,
+                    effort: spec.settings.effort))
             if feature.status == .idea || feature.status == .ready {
                 try store.updateFeature(id: id, FeatureChange(status: .inProgress), author: Self.author)
             }
@@ -273,7 +285,7 @@ public final class ExecutionCoordinator {
     }
 
     /// Reopens the feature's latest session (`claude --resume`) in a new tab, recorded as a new run with the same
-    /// session id. Throws `CoordinatorError.alreadyRunning` if the feature is live or starting.
+    /// session id and model. Throws `CoordinatorError.alreadyRunning` if the feature is live or starting.
     public func resume(featureId: Int64) async throws {
         guard let detail = try store.detail(featureId: featureId) else { throw StoreError.noSuchFeature(featureId) }
         guard let last = detail.runs.last else { throw CoordinatorError.noRun(featureId: featureId) }
@@ -285,7 +297,7 @@ public final class ExecutionCoordinator {
         let spec = ClaudeCommand.resume(run: last, feature: detail.feature, project: detail.project, databasePath: store.path)
         let run = try store.addRun(
             Run(featureId: featureId, sessionId: last.sessionId, worktreeName: last.worktreeName,
-                workingDirectory: spec.workingDirectory))
+                workingDirectory: spec.workingDirectory, model: spec.settings.model, effort: spec.settings.effort))
         latestRuns[featureId] = run
         try await launch([spec], newWindow: false, runs: [featureId: run], action: "Resume")
     }
@@ -299,6 +311,7 @@ public final class ExecutionCoordinator {
 
     public func removeFromQueue(featureId: Int64) {
         queue.removeAll { $0 == featureId }
+        queuedSettings[featureId] = nil
     }
 
     // MARK: - Refresh
@@ -368,8 +381,9 @@ public final class ExecutionCoordinator {
                     continue
                 }
                 // Leave the queue before starting, so a failed launch isn't retried (and noted) every refresh.
+                let batch = queuedSettings[featureId] ?? .none
                 removeFromQueue(featureId: featureId)
-                try await start([feature], newWindow: false)
+                try await start([feature], newWindow: false, batch: batch)
             }
         } catch {
             lastError = error.localizedDescription

@@ -86,7 +86,7 @@ func jsonRows(_ text: String) throws -> [[String: Any]] {
         let create = try #require(ForemanSession.toolSpecs.first { $0.name == "create_feature" })
         guard case .object(let schema) = create.schema else { return }
         #expect(schema["required"] == ["title"])
-        #expect(create.argumentNames == ["title", "body", "acceptance", "priority", "status", "project"])
+        #expect(create.argumentNames == ["title", "body", "acceptance", "priority", "status", "project", "model", "effort"])
     }
 
     @Test func schemaRoundTripsThroughJSON() throws {
