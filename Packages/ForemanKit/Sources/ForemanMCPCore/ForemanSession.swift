@@ -172,11 +172,8 @@ public final class ForemanSession: Sendable {
                 "Nothing to update: pass at least one of status, title, body, acceptance, priority, branch, pr_url or note.")
         }
         guard let before = try store.feature(id: id) else { throw StoreError.noSuchFeature(id) }
+        // With no status change the store keeps `statusNote` as a plain note.
         let after = try store.updateFeature(id: id, change, author: author, enforceContract: true)
-        // The store only writes `statusNote` with a status change; otherwise keep the note as a plain one.
-        if after.status == before.status, let note, !note.isEmpty {
-            try store.addNote(featureId: id, author: author, kind: .note, body: note)
-        }
         var summary = "Updated feature #\(id)"
         if after.status != before.status { summary += " (\(before.status.rawValue) → \(after.status.rawValue))" }
         return summary + ":\n" + (try JSONOutput.pretty(after))

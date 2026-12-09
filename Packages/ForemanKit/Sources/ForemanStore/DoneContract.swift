@@ -28,16 +28,25 @@ public struct DoneContract: Codable, Sendable, Hashable {
         guard Self.gatedStatuses.contains(status) else { return }
         switch kind {
         case .pr:
-            if feature.prUrl?.trimmingCharacters(in: .whitespaces).isEmpty ?? true {
-                throw .missingPullRequest(status: status)
-            }
+            guard feature.prUrl.flatMap(Self.webURL) != nil else { throw .missingPullRequest(status: status) }
+            // Done means merged: the app's PR refresh records that. Anyone else skipping review needs an override.
+            if status == .done, feature.prState != .merged { throw .pullRequestNotMerged }
         case .commit:
-            if feature.branch?.trimmingCharacters(in: .whitespaces).isEmpty ?? true {
+            if feature.branch?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
                 throw .missingBranch(status: status)
             }
         case .manual:
             return
         }
+    }
+
+    /// `text` as an http(s) URL with a host, or nil.
+    static func webURL(_ text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(),
+            scheme == "https" || scheme == "http", url.host?.isEmpty == false
+        else { return nil }
+        return url
     }
 
     /// The contract as markdown, for prompts and `get_feature`.
@@ -54,11 +63,14 @@ public struct DoneContract: Codable, Sendable, Hashable {
 public enum DoneContractViolation: Error, Sendable, Equatable, LocalizedError {
     case missingPullRequest(status: FeatureStatus)
     case missingBranch(status: FeatureStatus)
+    case pullRequestNotMerged
 
     public var errorDescription: String? {
         switch self {
         case .missingPullRequest(let status):
-            "This project's definition of done is an open pull request: record pr_url (and branch) before setting the status to \(status.rawValue)."
+            "This project's definition of done is an open pull request: record pr_url (an http(s) URL) and branch before setting the status to \(status.rawValue)."
+        case .pullRequestNotMerged:
+            "This project's features are done when their pull request merges. Set the status to review; Foreman moves it to done once the PR is merged."
         case .missingBranch(let status):
             "This project's definition of done is a commit on a branch: record branch before setting the status to \(status.rawValue)."
         }

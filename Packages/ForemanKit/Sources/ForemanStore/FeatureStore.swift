@@ -18,7 +18,13 @@ public final class FeatureStore: Sendable {
         config.busyMode = .timeout(5)
         config.foreignKeysEnabled = true
         dbPool = try DatabasePool(path: path, configuration: config)
-        try Self.migrator.migrate(dbPool)
+        do {
+            try Self.migrator.migrate(dbPool)
+        } catch {
+            // Another process (the app, or another foreman-mcp) may have run the same migration first: retry once,
+            // which skips what it applied.
+            try Self.migrator.migrate(dbPool)
+        }
     }
 
     /// Opens the database at `DatabaseLocation.path()` (`$FOREMAN_DB`, or Application Support).
@@ -162,18 +168,23 @@ public final class FeatureStore: Sendable {
 
     /// Applies `change` to feature `id` in one transaction and returns the result.
     ///
-    /// A status change appends a `status` note by `author` (with `change.statusNote` appended, if any).
+    /// A status change appends a `status` note by `author` (with `change.statusNote` appended, if any). Without a
+    /// status change, a non-empty `statusNote` is kept as a plain `note`.
     /// With `enforceContract`, moving into `review`/`done` checks the project's `DoneContract` against the
     /// feature *after* the change, so one call may set `prUrl` and `status: review` together.
+    /// `onlyIf` is checked against the current row inside the same transaction; when it returns false nothing is
+    /// written and `StoreError.precondition` is thrown (for automation acting on data it read earlier).
     @discardableResult
     public func updateFeature(
         id: Int64,
         _ change: FeatureChange,
         author: String,
-        enforceContract: Bool = true
+        enforceContract: Bool = true,
+        onlyIf: (@Sendable (Feature) -> Bool)? = nil
     ) throws -> Feature {
         try dbPool.write { db in
             guard var feature = try Feature.fetchOne(db, key: id) else { throw StoreError.noSuchFeature(id) }
+            if let onlyIf, !onlyIf(feature) { throw StoreError.precondition(id) }
             let oldStatus = feature.status
             change.apply(to: &feature)
             if feature.status != oldStatus, enforceContract,
@@ -189,6 +200,9 @@ public final class FeatureStore: Sendable {
                     text += ": \(extra)"
                 }
                 var note = Note(featureId: id, author: author, kind: .status, body: text)
+                try note.insert(db)
+            } else if let extra = change.statusNote?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty {
+                var note = Note(featureId: id, author: author, kind: .note, body: extra)
                 try note.insert(db)
             }
             return feature
@@ -337,12 +351,15 @@ public enum StoreError: Error, Sendable, Equatable, LocalizedError {
     case noSuchProject(Int64)
     case noSuchFeature(Int64)
     case duplicateProject(String)
+    /// `updateFeature(onlyIf:)` found the feature changed since it was read.
+    case precondition(Int64)
 
     public var errorDescription: String? {
         switch self {
         case .noSuchProject(let id): "No project with id \(id)."
         case .noSuchFeature(let id): "No feature with id \(id)."
         case .duplicateProject(let path): "A project for \(path) already exists."
+        case .precondition(let id): "Feature \(id) changed since it was read; nothing was written."
         }
     }
 }

@@ -2,6 +2,7 @@ import Foundation
 import ForemanMCPCore
 import ForemanStore
 import MCP
+import Synchronization
 
 // foreman-mcp            stdio MCP server for the `foreman` Claude Code plugin.
 // foreman-mcp context    prints the briefing for $FOREMAN_FEATURE_ID (nothing without it); the SessionStart hook
@@ -67,8 +68,20 @@ func toJSON(_ arguments: [String: Value]?) -> [String: JSONValue] {
     return json
 }
 
-// Opening the store can fail (a bad $FOREMAN_DB, say). Start anyway so the failure reaches Claude as a tool error.
-let session: Result<ForemanSession, Error> = Result { try makeSession() }
+/// Opens the store on first use and retries on the next call if that failed (a bad $FOREMAN_DB, or losing a
+/// migration race with the app), so the server starts anyway and the failure reaches Claude as a tool error.
+final class SessionBox: Sendable {
+    private let session = Mutex<ForemanSession?>(nil)
+    func get() throws -> ForemanSession {
+        try session.withLock { cached in
+            if let cached { return cached }
+            let made = try makeSession()
+            cached = made
+            return made
+        }
+    }
+}
+let session = SessionBox()
 
 let server = Server(
     name: "foreman",

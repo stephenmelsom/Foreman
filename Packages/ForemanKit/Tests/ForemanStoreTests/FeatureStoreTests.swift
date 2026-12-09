@@ -173,3 +173,45 @@ final class TempStore {
         #expect(await waiter.value)
     }
 }
+
+@Suite struct ReviewFixTests {
+    @Test func onlyIfGuardsAgainstStaleReads() throws {
+        let temp = try TempStore()
+        let store = temp.store
+        let p = try store.addProject(Project(name: "P", repoPath: temp.dir.path, doneKind: .manual)).id!
+        let f = try store.createFeature(projectId: p, title: "T", status: .review).id!
+        try store.updateFeature(id: f, FeatureChange(status: .dropped), author: "user")
+        #expect(throws: StoreError.precondition(f)) {
+            try store.updateFeature(
+                id: f, FeatureChange(status: .done), author: "foreman", onlyIf: { $0.status == .review })
+        }
+        #expect(try store.feature(id: f)?.status == .dropped)
+    }
+
+    @Test func noteWithoutStatusChangeIsKeptAsPlainNote() throws {
+        let temp = try TempStore()
+        let store = temp.store
+        let p = try store.addProject(Project(name: "P", repoPath: temp.dir.path)).id!
+        let f = try store.createFeature(projectId: p, title: "T").id!
+        try store.updateFeature(id: f, FeatureChange(branch: "b", statusNote: "pushed the branch"), author: "claude")
+        let notes = try store.notes(featureId: f)
+        #expect(notes.map(\.kind) == [.note])
+        #expect(notes.map(\.body) == ["pushed the branch"])
+    }
+
+    @Test func prContractNeedsAWebURLAndMergeForDone() throws {
+        let contract = DoneContract(kind: .pr, checklist: "")
+        var feature = Feature(projectId: 1, title: "x")
+        for bad in ["\n", "  ", "not a url", "ftp://host/x", "https://"] {
+            feature.prUrl = bad
+            #expect(throws: DoneContractViolation.missingPullRequest(status: .review)) {
+                try contract.validate(moving: feature, to: .review)
+            }
+        }
+        feature.prUrl = "https://github.com/o/r/pull/3\n"
+        try contract.validate(moving: feature, to: .review)
+        #expect(throws: DoneContractViolation.pullRequestNotMerged) { try contract.validate(moving: feature, to: .done) }
+        feature.prState = .merged
+        try contract.validate(moving: feature, to: .done)
+    }
+}
