@@ -1,0 +1,293 @@
+import AppKit
+import ForemanStore
+import SwiftUI
+
+/// One feature: editable fields, the definition of done, runs, notes and actions.
+/// Keyed by feature id in `RootView`, so its drafts reset when the selection changes.
+struct FeatureDetailView: View {
+    let model: AppModel
+    let detail: FeatureDetail
+
+    private var feature: Feature { detail.feature }
+    private var featureId: Int64 { feature.key }
+
+    var body: some View {
+        let isLive = model.isLive(featureId)
+        Form {
+            Section {
+                DetailHeader(model: model, detail: detail, isLive: isLive, isQueued: model.isQueued(featureId))
+            }
+
+            Section("Details") {
+                Picker("Status", selection: statusBinding) {
+                    ForEach(FeatureStatus.displayOrder, id: \.self) { status in
+                        Label(status.title, systemImage: Theme.symbol(for: status)).tag(status)
+                    }
+                }
+                Stepper(value: priorityBinding, in: 0...9) {
+                    LabeledContent("Priority") {
+                        HStack(spacing: 6) {
+                            Text(feature.priority == 0 ? "Normal" : "\(feature.priority)")
+                                .monospacedDigit()
+                            PriorityIndicator(priority: feature.priority)
+                        }
+                    }
+                }
+                LabeledContent("Project", value: detail.project.name)
+                BranchAndPRRows(feature: feature)
+            }
+
+            MarkdownEditor(title: "Spec", text: feature.body, placeholder: "Describe the feature in markdown.") { text in
+                model.updateFeature(id: featureId, FeatureChange(body: text))
+            }
+
+            MarkdownEditor(
+                title: "Acceptance Criteria", text: feature.acceptance, placeholder: "What must be true when it's done?"
+            ) { text in
+                model.updateFeature(id: featureId, FeatureChange(acceptance: text))
+            }
+
+            Section {
+                DefinitionOfDoneBox(markdown: detail.contract.markdown)
+            } header: {
+                HStack {
+                    Text("Definition of Done")
+                    Spacer()
+                    Button("Project Settings…") {
+                        if let id = detail.project.id { model.activeSheet = .projectSettings(id) }
+                    }
+                    .buttonStyle(.link)
+                    .font(.callout)
+                }
+            }
+
+            Section("Runs") {
+                if detail.runs.isEmpty {
+                    Text("Not executed yet.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(detail.runs, id: \.id) { run in
+                        RunRow(run: run, isLive: isLive && run.id == detail.runs.last?.id)
+                    }
+                }
+            }
+
+            Section("Notes") {
+                NotesTimeline(notes: detail.notes)
+                AddNoteField { text in model.addNote(featureId: featureId, body: text) }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(feature.title)
+        .navigationSubtitle("#\(featureId) · \(detail.project.name)")
+    }
+
+    private var statusBinding: Binding<FeatureStatus> {
+        Binding(
+            get: { feature.status },
+            set: { model.setStatus(featureId: featureId, to: $0) })
+    }
+
+    private var priorityBinding: Binding<Int> {
+        Binding(
+            get: { feature.priority },
+            set: { model.updateFeature(id: featureId, FeatureChange(priority: $0)) })
+    }
+}
+
+/// Title, status line and the action buttons.
+private struct DetailHeader: View {
+    let model: AppModel
+    let detail: FeatureDetail
+    let isLive: Bool
+    let isQueued: Bool
+
+    private var feature: Feature { detail.feature }
+    private var id: Int64 { feature.key }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CommittingTextField(text: feature.title, prompt: "Title") { title in
+                let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { return }
+                model.updateFeature(id: id, FeatureChange(title: trimmed))
+            }
+            .font(.title2.weight(.semibold))
+            .labelsHidden()
+
+            HStack(spacing: 8) {
+                StatusPill(status: feature.status)
+                if isLive { TagBadge.live }
+                if isQueued {
+                    TagBadge.queued
+                    Button("Remove from Queue") { model.removeFromQueue(featureId: id) }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                }
+                Text("#\(id) · \(detail.project.name) · created by \(feature.createdBy)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            ViewThatFits(in: .horizontal) {
+                actions(iconOnly: false)
+                actions(iconOnly: true)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// Execute, Resume, Focus, Send Back, Drop. Icon-only when the column is too narrow for titles.
+    private func actions(iconOnly: Bool) -> some View {
+        HStack(spacing: 8) {
+            let canExecute = !(feature.status.isClosed || isLive || isQueued)
+            Button("Execute", systemImage: "play.fill") { model.requestExecute(featureIds: [id]) }
+                .keyboardShortcut(.return, modifiers: .command)
+                .prominent(canExecute)
+                .disabled(!canExecute)
+                .help("Execute (⌘↩)")
+            Button("Resume", systemImage: "arrow.clockwise") { model.resume(featureId: id) }
+                .disabled(detail.runs.isEmpty)
+                .help("Reopen the latest session with claude --resume")
+            Button("Focus", systemImage: "macwindow") { model.focus(featureId: id) }
+                .prominent(isLive)
+                .disabled(!isLive)
+                .help("Bring the session's terminal to the front")
+            Spacer(minLength: 8)
+            Button("Send Back…", systemImage: "arrow.uturn.backward") { model.activeSheet = .sendBack(id) }
+                .disabled(feature.status != .review)
+                .help("Request changes: back to In Progress with a note")
+            Button("Drop", systemImage: "xmark.circle", role: .destructive) { model.drop(featureId: id) }
+                .disabled(feature.status == .dropped)
+                .help("Drop this feature")
+        }
+        .labelStyle(ActionLabelStyle(iconOnly: iconOnly))
+        .fixedSize(horizontal: !iconOnly, vertical: false)
+    }
+}
+
+extension View {
+    /// The bordered-prominent style when `isPrimary`, else the default.
+    @ViewBuilder
+    func prominent(_ isPrimary: Bool) -> some View {
+        if isPrimary { buttonStyle(.borderedProminent) } else { self }
+    }
+}
+
+private struct ActionLabelStyle: LabelStyle {
+    let iconOnly: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        if iconOnly {
+            Label(configuration)
+                .labelStyle(.iconOnly)
+        } else {
+            Label(configuration)
+                .labelStyle(.titleAndIcon)
+        }
+    }
+}
+
+private struct BranchAndPRRows: View {
+    let feature: Feature
+
+    var body: some View {
+        LabeledContent("Branch") {
+            if let branch = feature.branch, !branch.isEmpty {
+                Text(branch)
+                    .font(.body.monospaced())
+                    .textSelection(.enabled)
+            } else {
+                Text("None").foregroundStyle(.secondary)
+            }
+        }
+        LabeledContent("Pull Request") {
+            if let urlString = feature.prUrl, let url = URL(string: urlString) {
+                HStack(spacing: 6) {
+                    Link(prLabel(url), destination: url)
+                        .help(urlString)
+                    if let state = feature.prState {
+                        Text(state.rawValue.capitalized)
+                            .font(.caption.weight(.medium))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .foregroundStyle(Theme.color(for: state))
+                            .background(Theme.color(for: state).opacity(0.15), in: .capsule)
+                    }
+                }
+            } else {
+                Text("None").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// `owner/repo#61` for GitHub URLs, else the URL.
+    private func prLabel(_ url: URL) -> String {
+        let parts = url.pathComponents.filter { $0 != "/" }
+        if parts.count >= 4, parts[2] == "pull" { return "\(parts[0])/\(parts[1])#\(parts[3])" }
+        return url.absoluteString
+    }
+}
+
+private struct DefinitionOfDoneBox: View {
+    let markdown: String
+
+    var body: some View {
+        MarkdownPreview(markdown: markdown)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(Theme.contractBackground, in: .rect(cornerRadius: 8))
+    }
+}
+
+private struct RunRow: View {
+    let run: Run
+    let isLive: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(run.startedAt, format: .dateTime.month().day().hour().minute())
+                Text("(\(run.startedAt, format: .relative(presentation: .named)))")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if isLive {
+                    TagBadge.live
+                } else {
+                    Text("Ended")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            HStack(spacing: 4) {
+                Text(run.sessionId)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                Button("Copy Session ID", systemImage: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(run.sessionId, forType: .string)
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Copy session id")
+            }
+            if let worktree = run.worktreeName {
+                Label(worktree, systemImage: "arrow.triangle.branch")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Label(run.workingDirectory, systemImage: "folder")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}

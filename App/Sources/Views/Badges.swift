@@ -1,0 +1,52 @@
+import ForemanStore
+import SwiftUI
+
+/// A capsule with the status title, tinted by status.
+struct StatusPill: View {
+    let status: FeatureStatus
+
+    var body: some View {
+        Text(status.title)
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .foregroundStyle(Theme.color(for: status))
+            .background(Theme.color(for: status).opacity(0.15), in: .capsule)
+            .accessibilityLabel("Status: \(status.title)")
+    }
+}
+
+/// `!`, `!!`, `!!!` for priority 1, 2, 3+.
+struct PriorityIndicator: View {
+    let priority: Int
+
+    var body: some View {
+        if priority > 0 {
+            Text(String(repeating: "!", count: min(priority, 3)))
+                .font(.caption.weight(.heavy))
+                .foregroundStyle(Theme.priority)
+                .help("Priority \(priority)")
+                .accessibilityLabel("Priority \(priority)")
+        }
+    }
+}
+
+/// A small coloured capsule with an icon, e.g. "Live" or "Queued".
+struct TagBadge: View {
+    let title: String
+    let systemImage: String
+    let color: Color
+
+    var body: some View {
+        Label(title, systemImage: systemImage)
+            .labelStyle(.titleAndIcon)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .foregroundStyle(color)
+            .background(color.opacity(0.15), in: .capsule)
+    }
+
+    static let live = TagBadge(title: "Live", systemImage: "terminal", color: Theme.live)
+    static let queued = TagBadge(title: "Queued", systemImage: "clock", color: Theme.queued)
+}

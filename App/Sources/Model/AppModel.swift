@@ -1,0 +1,419 @@
+import AppKit
+import ForemanLaunch
+import ForemanStore
+import Foundation
+import Observation
+
+/// Who wrote something: the human at the keyboard, or the app's own automation.
+enum Author {
+    static let user = "user"
+    static let foreman = "foreman"
+}
+
+/// A status change the project's `DoneContract` refused, waiting for the user to confirm an override.
+struct ContractOverride: Identifiable, Equatable {
+    let id = UUID()
+    var featureId: Int64
+    var featureTitle: String
+    var change: FeatureChange
+    var violation: DoneContractViolation
+
+    var message: String {
+        switch violation {
+        case .missingPullRequest:
+            "This project's definition of done is an open PR, and none is recorded. Mark it anyway?"
+        case .missingBranch:
+            "This project's definition of done is a commit on a branch, and no branch is recorded. Mark it anyway?"
+        }
+    }
+}
+
+/// The sheets the main window presents. One at a time.
+enum ActiveSheet: Identifiable, Equatable {
+    case newFeature(projectId: Int64?)
+    case projectSettings(Int64)
+    case bulkExecute(BatchPlan)
+    case sendBack(Int64)
+
+    var id: String {
+        switch self {
+        case .newFeature: "new"
+        case .projectSettings(let id): "settings-\(id)"
+        case .bulkExecute: "bulk"
+        case .sendBack(let id): "send-back-\(id)"
+        }
+    }
+}
+
+/// The app's state: the store's projects and features, the selection, and every write and Execute action.
+///
+/// All writes go through `FeatureStore`; after each one (and whenever `ChangeWatcher` sees a commit from another
+/// process) `reload()` re-reads everything.
+@MainActor
+@Observable
+final class AppModel {
+    let store: FeatureStore
+    let coordinator: ExecutionCoordinator
+    let configuration: AppConfiguration
+    @ObservationIgnored private let watcher: ChangeWatcher?
+
+    // MARK: Data (from the store)
+
+    private(set) var projects: [Project] = []
+    private(set) var features: [Feature] = []
+    private(set) var latestRuns: [Int64: Run] = [:]
+    private(set) var lastNoteDates: [Int64: Date] = [:]
+    /// Notes and runs of the single selected feature.
+    private(set) var selectedDetail: FeatureDetail?
+    /// Advances every 30 s so "recent activity" dots expire.
+    private(set) var now = Date()
+
+    // MARK: UI state
+
+    var sidebarSelection: SidebarItem? = .allFeatures {
+        didSet {
+            guard sidebarSelection != oldValue else { return }
+            let visible = Set(visibleFeatures.map(\.key))
+            let kept = featureSelection.intersection(visible)
+            if kept != featureSelection { featureSelection = kept }
+        }
+    }
+
+    var featureSelection: Set<Int64> = [] {
+        didSet { if featureSelection != oldValue { loadDetail() } }
+    }
+
+    var searchText = ""
+    var activeSheet: ActiveSheet?
+    var pendingOverride: ContractOverride?
+    /// An error to show in an alert.
+    var errorMessage: String?
+    /// When set, these features count as live instead of asking the coordinator (tests and `-ForemanSimulateLiveness`).
+    var simulatedLiveIds: Set<Int64>?
+
+    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
+
+    // MARK: - Init
+
+    init(store: FeatureStore, launcher: any TerminalLauncher, prChecker: any PRStatusChecker, configuration: AppConfiguration) {
+        self.store = store
+        self.configuration = configuration
+        coordinator = ExecutionCoordinator(store: store, launcher: launcher, prChecker: prChecker)
+        watcher = configuration.watchChanges ? try? ChangeWatcher(store: store) : nil
+        if configuration.simulateLiveness { simulatedLiveIds = [] }
+        reload()
+        featureSelection = configuration.initialSelection.intersection(features.map(\.key))
+        #if DEBUG
+            if let sheet = configuration.initialSheet { activeSheet = DebugSheets.sheet(named: sheet, model: self) }
+        #endif
+    }
+
+    convenience init(
+        storePath: String, launcher: any TerminalLauncher, prChecker: any PRStatusChecker, configuration: AppConfiguration
+    ) throws {
+        try self.init(store: FeatureStore(path: storePath), launcher: launcher, prChecker: prChecker, configuration: configuration)
+    }
+
+    /// The app's model: the default database, and the launcher/checker `configuration` picks.
+    static func launch(configuration: AppConfiguration = .fromProcess()) throws -> AppModel {
+        let store = try FeatureStore.openDefault()
+        #if DEBUG
+            if configuration.seedDemo { try DemoSeeder.seedIfEmpty(store) }
+        #endif
+        return AppModel(
+            store: store, launcher: configuration.makeLauncher(), prChecker: configuration.makePRChecker(),
+            configuration: configuration)
+    }
+
+    /// Starts watching the database, the activity clock and (if configured) the coordinator's background refresh.
+    /// Safe to call more than once.
+    func start() {
+        guard tasks.isEmpty else { return }
+        if let watcher {
+            let changes = watcher.changes()
+            tasks.append(Task { [weak self] in
+                for await _ in changes {
+                    guard let self else { return }
+                    self.reload()
+                }
+            })
+        }
+        tasks.append(Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                self?.now = Date()
+            }
+        })
+        if configuration.backgroundRefresh {
+            let coordinator = coordinator
+            tasks.append(Task { await coordinator.runBackgroundRefresh() })
+        }
+    }
+
+    func stop() {
+        tasks.forEach { $0.cancel() }
+        tasks = []
+    }
+
+    // MARK: - Reading
+
+    /// Re-reads projects, features, latest runs, note dates and the selected feature's detail.
+    func reload() {
+        do {
+            let projects = try store.projects()
+            let features = try store.features()
+            let runs = try store.latestRuns()
+            let notes = try store.lastNoteDates()
+            if projects != self.projects { self.projects = projects }
+            if features != self.features { self.features = features }
+            if runs != latestRuns { latestRuns = runs }
+            if notes != lastNoteDates { lastNoteDates = notes }
+            now = Date()
+            if simulatedLiveIds != nil, configuration.simulateLiveness {
+                let live = Set(features.filter { $0.status == .inProgress && runs[$0.key] != nil }.map(\.key))
+                if live != simulatedLiveIds { simulatedLiveIds = live }
+            }
+            pruneSelection()
+            loadDetail()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func pruneSelection() {
+        let existing = Set(features.map(\.key))
+        let kept = featureSelection.intersection(existing)
+        if kept != featureSelection { featureSelection = kept }
+        if case .project(let id) = sidebarSelection, !projects.contains(where: { $0.id == id }) {
+            sidebarSelection = .allFeatures
+        }
+    }
+
+    private func loadDetail() {
+        guard featureSelection.count == 1, let id = featureSelection.first else {
+            if selectedDetail != nil { selectedDetail = nil }
+            return
+        }
+        let detail = try? store.detail(featureId: id)
+        if detail != selectedDetail { selectedDetail = detail }
+    }
+
+    var projectsById: [Int64: Project] {
+        Dictionary(uniqueKeysWithValues: projects.compactMap { p in p.id.map { ($0, p) } })
+    }
+
+    var projectNames: [Int64: String] { projectsById.mapValues(\.name) }
+
+    func project(id: Int64) -> Project? { projects.first { $0.id == id } }
+
+    func feature(id: Int64) -> Feature? { features.first { $0.id == id } }
+
+    func isLive(_ featureId: Int64) -> Bool {
+        if let simulatedLiveIds { return simulatedLiveIds.contains(featureId) }
+        return coordinator.isLive(featureId: featureId)
+    }
+
+    func isQueued(_ featureId: Int64) -> Bool { coordinator.queue.contains(featureId) }
+
+    func hasRecentActivity(_ featureId: Int64) -> Bool {
+        FeatureQuery.hasRecentActivity(lastNote: lastNoteDates[featureId], now: now)
+    }
+
+    /// The features the current sidebar selection and search show, in display order.
+    var visibleFeatures: [Feature] {
+        FeatureQuery.filter(
+            features, scope: sidebarSelection ?? .allFeatures, search: searchText, projectNames: projectNames,
+            isLive: isLive)
+    }
+
+    var sections: [FeatureSection] { FeatureQuery.sections(visibleFeatures) }
+
+    var reviewCount: Int { features.count { $0.status == .review } }
+
+    var runningCount: Int { features.count { isLive($0.key) } }
+
+    /// Open (not done or dropped) features per project.
+    func openCount(projectId: Int64) -> Int {
+        features.count { $0.projectId == projectId && !$0.status.isClosed }
+    }
+
+    /// Selected features in list order.
+    var selectedFeatures: [Feature] { features.filter { featureSelection.contains($0.key) } }
+
+    /// The project New Feature starts with: the selected project, else the selected feature's, else the first.
+    var defaultProjectIdForNewFeature: Int64? {
+        if case .project(let id) = sidebarSelection { return id }
+        if let feature = selectedFeatures.first { return feature.projectId }
+        return projects.first?.id
+    }
+
+    // MARK: - Projects
+
+    /// Adds the folder at `url` as a project named after it. Throws `StoreError.duplicateProject` if it's tracked.
+    @discardableResult
+    func addProject(at url: URL) throws -> Project {
+        let project = try store.addProject(Project(name: url.lastPathComponent, repoPath: url.path))
+        reload()
+        if let id = project.id { sidebarSelection = .project(id) }
+        return project
+    }
+
+    func addProjectWithPanel() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Add Project"
+        panel.message = "Choose a git repository's main checkout."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        attempt { try addProject(at: url) }
+    }
+
+    func updateProject(_ project: Project) {
+        attempt { try store.updateProject(project) }
+        reload()
+    }
+
+    func removeProject(id: Int64) {
+        attempt { try store.deleteProject(id: id) }
+        reload()
+    }
+
+    // MARK: - Features
+
+    @discardableResult
+    func createFeature(
+        projectId: Int64, title: String, body: String, acceptance: String, priority: Int, status: FeatureStatus
+    ) -> Feature? {
+        let created = attempt {
+            try store.createFeature(
+                projectId: projectId, title: title, body: body, acceptance: acceptance, status: status,
+                priority: priority, createdBy: Author.user)
+        }
+        reload()
+        guard let created, let id = created.id else { return nil }
+        if let scope = sidebarSelection, !FeatureQuery.inScope(created, scope: scope, isLive: isLive) {
+            sidebarSelection = .project(projectId)
+        }
+        searchText = ""
+        featureSelection = [id]
+        return created
+    }
+
+    /// A user edit that doesn't change the status (title, spec, priority…).
+    func updateFeature(id: Int64, _ change: FeatureChange) {
+        attempt { try store.updateFeature(id: id, change, author: Author.user) }
+        reload()
+    }
+
+    /// A user status change. If the project's definition of done refuses it, asks for confirmation instead
+    /// (`pendingOverride`); `confirmOverride` then retries without the contract.
+    func setStatus(featureId: Int64, to status: FeatureStatus, statusNote: String? = nil) {
+        apply(FeatureChange(status: status, statusNote: statusNote), to: featureId)
+    }
+
+    private func apply(_ change: FeatureChange, to featureId: Int64) {
+        do {
+            try store.updateFeature(id: featureId, change, author: Author.user)
+        } catch let violation as DoneContractViolation {
+            pendingOverride = ContractOverride(
+                featureId: featureId, featureTitle: feature(id: featureId)?.title ?? "", change: change,
+                violation: violation)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        reload()
+    }
+
+    func confirmOverride(_ override: ContractOverride) {
+        attempt { try store.updateFeature(id: override.featureId, override.change, author: Author.user, enforceContract: false) }
+        if pendingOverride == override { pendingOverride = nil }
+        reload()
+    }
+
+    /// Review → in progress, with a "changes requested" note.
+    func sendBack(featureId: Int64, note: String) {
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = trimmed.isEmpty ? "changes requested" : "changes requested: \(trimmed)"
+        setStatus(featureId: featureId, to: .inProgress, statusNote: text)
+    }
+
+    func drop(featureId: Int64) {
+        setStatus(featureId: featureId, to: .dropped)
+    }
+
+    func addNote(featureId: Int64, body: String) {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        attempt { try store.addNote(featureId: featureId, author: Author.user, body: trimmed) }
+        reload()
+    }
+
+    // MARK: - Execute
+
+    /// One feature starts straight away; several open the bulk confirmation sheet with the coordinator's plan.
+    func requestExecute(featureIds: [Int64]) {
+        guard !featureIds.isEmpty else { return }
+        if featureIds.count == 1 {
+            run { try await $0.execute(featureId: featureIds[0]) }
+            return
+        }
+        guard let plan = attempt({ try coordinator.plan(featureIds: featureIds) }) else { return }
+        activeSheet = .bulkExecute(plan)
+    }
+
+    func executeSelection() {
+        requestExecute(featureIds: selectedFeatures.map(\.key))
+    }
+
+    /// Every Ready feature of the project, in list order.
+    func executeAllReady(projectId: Int64) {
+        let ids = features.filter { $0.projectId == projectId && $0.status == .ready }.map(\.key)
+        guard !ids.isEmpty else {
+            errorMessage = "\(project(id: projectId)?.name ?? "This project") has no Ready features."
+            return
+        }
+        requestExecute(featureIds: ids)
+    }
+
+    func start(_ plan: BatchPlan) {
+        run { try await $0.execute(plan) }
+    }
+
+    func resume(featureId: Int64) {
+        run { try await $0.resume(featureId: featureId) }
+    }
+
+    func focus(featureId: Int64) {
+        run { try await $0.focus(featureId: featureId) }
+    }
+
+    func removeFromQueue(featureId: Int64) {
+        coordinator.removeFromQueue(featureId: featureId)
+    }
+
+    /// Runs a coordinator action, shows its error, and reloads afterwards.
+    private func run(_ action: @escaping @MainActor (ExecutionCoordinator) async throws -> Void) {
+        let coordinator = coordinator
+        Task { [weak self] in
+            do {
+                try await action(coordinator)
+            } catch {
+                self?.errorMessage = error.localizedDescription
+            }
+            self?.reload()
+        }
+    }
+
+    // MARK: - Helpers
+
+    @discardableResult
+    private func attempt<T>(_ body: () throws -> T) -> T? {
+        do {
+            return try body()
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+}

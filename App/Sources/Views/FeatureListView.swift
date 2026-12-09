@@ -1,0 +1,186 @@
+import ForemanStore
+import SwiftUI
+
+/// The middle column: the selection's features grouped by status.
+struct FeatureListView: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        let sections = model.sections
+        let showProject = (model.sidebarSelection ?? .allFeatures).isCrossProject
+        let names = model.projectNames
+
+        List(selection: $model.featureSelection) {
+            ForEach(sections) { section in
+                Section {
+                    ForEach(section.features, id: \.key) { feature in
+                        FeatureRow(
+                            feature: feature,
+                            projectName: showProject ? names[feature.projectId] : nil,
+                            isLive: model.isLive(feature.key),
+                            isQueued: model.isQueued(feature.key),
+                            hasActivity: model.hasRecentActivity(feature.key))
+                    }
+                } header: {
+                    SectionHeader(status: section.status, count: section.features.count)
+                }
+            }
+        }
+        .contextMenu(forSelectionType: Int64.self) { ids in
+            if !ids.isEmpty {
+                Button(ids.count > 1 ? "Execute \(ids.count)" : "Execute") {
+                    model.requestExecute(featureIds: model.features.map(\.key).filter(ids.contains))
+                }
+                if ids.count == 1, let id = ids.first {
+                    Divider()
+                    Button("Drop") { model.drop(featureId: id) }
+                }
+            }
+        }
+        .overlay {
+            if sections.isEmpty { EmptyListView(model: model) }
+        }
+        .searchable(text: $model.searchText, prompt: "Search features")
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let error = model.coordinator.lastError {
+                ErrorBanner(message: error) { model.coordinator.lastError = nil }
+            }
+        }
+        .navigationTitle(title)
+        .toolbar {
+            ToolbarItemGroup {
+                Button {
+                    model.activeSheet = .newFeature(projectId: model.defaultProjectIdForNewFeature)
+                } label: {
+                    Label("New Feature", systemImage: "plus")
+                }
+                .help("New Feature (⌘N)")
+                .disabled(model.projects.isEmpty)
+
+                let count = model.featureSelection.count
+                Button {
+                    model.executeSelection()
+                } label: {
+                    Label(count > 1 ? "Execute \(count)" : "Execute", systemImage: "play.fill")
+                }
+                .help(count > 1 ? "Execute \(count) features (⇧⌘↩)" : "Execute (⇧⌘↩)")
+                .disabled(count == 0)
+            }
+        }
+    }
+
+    private var title: String {
+        switch model.sidebarSelection ?? .allFeatures {
+        case .allFeatures: "All Features"
+        case .reviewQueue: "Review Queue"
+        case .running: "Running"
+        case .project(let id): model.project(id: id)?.name ?? "Project"
+        }
+    }
+}
+
+private struct SectionHeader: View {
+    let status: FeatureStatus
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: Theme.symbol(for: status))
+                .foregroundStyle(Theme.color(for: status))
+            Text(status.title)
+            Text("\(count)")
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+    }
+}
+
+struct FeatureRow: View {
+    let feature: Feature
+    let projectName: String?
+    let isLive: Bool
+    let isQueued: Bool
+    let hasActivity: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Circle()
+                .fill(hasActivity ? Theme.activity : .clear)
+                .frame(width: 7, height: 7)
+                .help(hasActivity ? "New note in the last 5 minutes" : "")
+                .accessibilityHidden(!hasActivity)
+                .accessibilityLabel("Recent activity")
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(feature.title)
+                        .lineLimit(1)
+                    PriorityIndicator(priority: feature.priority)
+                }
+                HStack(spacing: 6) {
+                    Text("#\(feature.key)")
+                        .monospacedDigit()
+                    if let projectName {
+                        Text(projectName)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            if isLive { TagBadge.live }
+            if isQueued { TagBadge.queued }
+            StatusPill(status: feature.status)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct ErrorBanner: View {
+    let message: String
+    let dismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Theme.warning)
+            Text(message)
+                .font(.callout)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Dismiss", systemImage: "xmark", action: dismiss)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+        }
+        .padding(10)
+        .background(Theme.warningBackground)
+    }
+}
+
+private struct EmptyListView: View {
+    let model: AppModel
+
+    var body: some View {
+        if model.projects.isEmpty {
+            ContentUnavailableView {
+                Label("No Projects", systemImage: "folder.badge.plus")
+            } description: {
+                Text("Add a repository to start tracking its features.")
+            } actions: {
+                Button("Add Project…") { model.addProjectWithPanel() }
+            }
+        } else if !model.searchText.isEmpty {
+            ContentUnavailableView.search(text: model.searchText)
+        } else {
+            ContentUnavailableView("No Features", systemImage: "square.stack.3d.up",
+                description: Text(emptyDescription))
+        }
+    }
+
+    private var emptyDescription: String {
+        switch model.sidebarSelection ?? .allFeatures {
+        case .reviewQueue: "Nothing is waiting for review."
+        case .running: "No sessions are running."
+        default: "Press ⌘N to add one."
+        }
+    }
+}
