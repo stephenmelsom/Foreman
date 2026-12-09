@@ -37,13 +37,16 @@ struct FeatureDetailView: View {
                 BranchAndPRRows(feature: feature)
             }
 
-            MarkdownEditor(title: "Spec", text: feature.body, placeholder: "Describe the feature in markdown.") { text in
+            // The commit closures capture this view's feature id, so a draft committed as the view goes away (the
+            // selection moved on) is saved to the feature it was typed into.
+            MarkdownEditor(title: "Spec", text: feature.body, placeholder: "Describe the feature in markdown.") {
+                [model, featureId] text in
                 model.updateFeature(id: featureId, FeatureChange(body: text))
             }
 
             MarkdownEditor(
                 title: "Acceptance Criteria", text: feature.acceptance, placeholder: "What must be true when it's done?"
-            ) { text in
+            ) { [model, featureId] text in
                 model.updateFeature(id: featureId, FeatureChange(acceptance: text))
             }
 
@@ -107,7 +110,7 @@ private struct DetailHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            CommittingTextField(text: feature.title, prompt: "Title") { title in
+            CommittingTextField(text: feature.title, prompt: "Title") { [model, id] title in
                 let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !trimmed.isEmpty else { return }
                 model.updateFeature(id: id, FeatureChange(title: trimmed))
@@ -140,15 +143,15 @@ private struct DetailHeader: View {
     /// Execute, Resume, Focus, Send Back, Drop. Icon-only when the column is too narrow for titles.
     private func actions(iconOnly: Bool) -> some View {
         HStack(spacing: 8) {
-            let canExecute = !(feature.status.isClosed || isLive || isQueued)
+            let canExecute = model.canExecute(id)
             Button("Execute", systemImage: "play.fill") { model.requestExecute(featureIds: [id]) }
                 .keyboardShortcut(.return, modifiers: .command)
                 .prominent(canExecute)
                 .disabled(!canExecute)
-                .help("Execute (⌘↩)")
+                .help(model.executeRefusal(id) ?? "Execute (⌘↩)")
             Button("Resume", systemImage: "arrow.clockwise") { model.resume(featureId: id) }
-                .disabled(detail.runs.isEmpty)
-                .help("Reopen the latest session with claude --resume")
+                .disabled(!model.canResume(id))
+                .help(isLive ? "The session is still open: use Focus" : "Reopen the latest session with claude --resume")
             Button("Focus", systemImage: "macwindow") { model.focus(featureId: id) }
                 .prominent(isLive)
                 .disabled(!isLive)

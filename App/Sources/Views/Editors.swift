@@ -1,24 +1,37 @@
 import SwiftUI
 
-/// A text field over a stored value: edits stay local until Return, focus loss, a 1 s pause or disappearing.
-/// While it isn't focused, it follows the stored value (e.g. a Claude session renamed the feature).
+/// A text field over a stored value: edits stay local until Return, focus loss, a 1 s pause or disappearing, and only
+/// what the user typed is ever written back (`EditDraft`). Until the user types, it follows the stored value even
+/// while focused (e.g. a Claude session renamed the feature).
+///
+/// `onCommit` is captured when the view is built, so the caller's closure decides which record a commit goes to. The
+/// detail view is keyed by feature id: switching features tears this view down, and its `onDisappear` commit goes
+/// through the old feature's closure, never the newly selected one's.
 struct CommittingTextField: View {
     let text: String
     let prompt: String
     let onCommit: (String) -> Void
 
-    @State private var draft = ""
+    @State private var draft: EditDraft
     @FocusState private var isFocused: Bool
 
+    init(text: String, prompt: String, onCommit: @escaping (String) -> Void) {
+        self.text = text
+        self.prompt = prompt
+        self.onCommit = onCommit
+        // One-time seed: later stored values arrive through `onChange(of: text)`.
+        _draft = State(initialValue: EditDraft(text))
+    }
+
     var body: some View {
-        TextField(prompt, text: $draft)
+        TextField(prompt, text: $draft.text)
             .textFieldStyle(.plain)
             .focused($isFocused)
             .onSubmit(commit)
-            .onAppear { draft = text }
-            .onChange(of: text) { _, new in if !isFocused { draft = new } }
+            .onAppear { draft.storedValueChanged(to: text) }
+            .onChange(of: text) { _, new in draft.storedValueChanged(to: new) }
             .onChange(of: isFocused) { _, focused in if !focused { commit() } }
-            .task(id: draft) {
+            .task(id: draft.text) {
                 try? await Task.sleep(for: .seconds(1))
                 if !Task.isCancelled { commit() }
             }
@@ -26,7 +39,7 @@ struct CommittingTextField: View {
     }
 
     private func commit() {
-        if draft != text { onCommit(draft) }
+        draft.commit(stored: text, save: onCommit)
     }
 }
 
@@ -37,9 +50,18 @@ struct MarkdownEditor: View {
     let placeholder: String
     let onCommit: (String) -> Void
 
-    @State private var draft = ""
+    @State private var draft: EditDraft
     @State private var isEditing = false
     @FocusState private var isFocused: Bool
+
+    init(title: String, text: String, placeholder: String, onCommit: @escaping (String) -> Void) {
+        self.title = title
+        self.text = text
+        self.placeholder = placeholder
+        self.onCommit = onCommit
+        // One-time seed: later stored values arrive through `onChange(of: text)`.
+        _draft = State(initialValue: EditDraft(text))
+    }
 
     var body: some View {
         Section {
@@ -63,7 +85,7 @@ struct MarkdownEditor: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
             if isEditing {
-                TextEditor(text: $draft)
+                TextEditor(text: $draft.text)
                     .font(.body.monospaced())
                     .focused($isFocused)
                     .frame(minHeight: 120)
@@ -71,25 +93,25 @@ struct MarkdownEditor: View {
                     .padding(4)
                     .background(.background, in: .rect(cornerRadius: 6))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
-            } else if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            } else if draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(placeholder)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
                     .onTapGesture(count: 2) { isEditing = true }
             } else {
-                MarkdownPreview(markdown: draft)
+                MarkdownPreview(markdown: draft.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .textSelection(.enabled)
             }
         }
-        .onAppear { draft = text }
-        .onChange(of: text) { _, new in if !isFocused { draft = new } }
+        .onAppear { draft.storedValueChanged(to: text) }
+        .onChange(of: text) { _, new in draft.storedValueChanged(to: new) }
         .onChange(of: isFocused) { _, focused in if !focused { commit() } }
         .onChange(of: isEditing) { _, editing in
             if editing { isFocused = true } else { commit() }
         }
-        .task(id: draft) {
+        .task(id: draft.text) {
             try? await Task.sleep(for: .seconds(1))
             if !Task.isCancelled { commit() }
         }
@@ -97,7 +119,7 @@ struct MarkdownEditor: View {
     }
 
     private func commit() {
-        if draft != text { onCommit(draft) }
+        draft.commit(stored: text, save: onCommit)
     }
 }
 

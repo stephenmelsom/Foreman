@@ -31,6 +31,7 @@ struct FeatureListView: View {
                 Button(ids.count > 1 ? "Execute \(ids.count)" : "Execute") {
                     model.requestExecute(featureIds: model.features.map(\.key).filter(ids.contains))
                 }
+                .disabled(!model.canExecute(selection: ids))
                 if ids.count == 1, let id = ids.first {
                     Divider()
                     Button("Drop") { model.drop(featureId: id) }
@@ -42,8 +43,8 @@ struct FeatureListView: View {
         }
         .searchable(text: $model.searchText, prompt: "Search features")
         .safeAreaInset(edge: .top, spacing: 0) {
-            if let error = model.coordinator.lastError {
-                ErrorBanner(message: error) { model.coordinator.lastError = nil }
+            if let error = model.bannerError {
+                ErrorBanner(message: error) { model.dismissBannerError() }
             }
         }
         .navigationTitle(title)
@@ -64,7 +65,7 @@ struct FeatureListView: View {
                     Label(count > 1 ? "Execute \(count)" : "Execute", systemImage: "play.fill")
                 }
                 .help(count > 1 ? "Execute \(count) features (⇧⌘↩)" : "Execute (⇧⌘↩)")
-                .disabled(count == 0)
+                .disabled(!model.canExecute(selection: model.featureSelection))
             }
         }
     }
@@ -150,6 +151,7 @@ private struct ErrorBanner: View {
             Button("Dismiss", systemImage: "xmark", action: dismiss)
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)
+                .help("Dismiss")
         }
         .padding(10)
         .background(Theme.warningBackground)

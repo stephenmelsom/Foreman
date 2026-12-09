@@ -92,6 +92,9 @@ final class AppModel {
     var errorMessage: String?
     /// When set, these features count as live instead of asking the coordinator (tests and `-ForemanSimulateLiveness`).
     var simulatedLiveIds: Set<Int64>?
+    /// The coordinator error the user last dismissed. The background refresh reports a persistent failure again every
+    /// few seconds; the banner doesn't bring back the message the user just closed.
+    private(set) var dismissedCoordinatorError: String?
 
     @ObservationIgnored private var tasks: [Task<Void, Never>] = []
 
@@ -217,6 +220,51 @@ final class AppModel {
 
     func isQueued(_ featureId: Int64) -> Bool { coordinator.queue.contains(featureId) }
 
+    /// A session for the feature is open or being opened, so starting another would run two at once.
+    private func hasSession(_ featureId: Int64) -> Bool {
+        // TODO(integrator): also check coordinator.starting
+        isLive(featureId)
+    }
+
+    /// Why Execute can't start the feature now, or nil if it can. One rule for every Execute entry point.
+    func executeRefusal(_ featureId: Int64) -> String? {
+        guard let feature = feature(id: featureId) else { return "Feature #\(featureId) no longer exists." }
+        if feature.status.isClosed { return "#\(featureId) is \(feature.status.title.lowercased())." }
+        if hasSession(featureId) { return "#\(featureId) is already running." }
+        if isQueued(featureId) { return "#\(featureId) is already queued." }
+        return nil
+    }
+
+    /// A single-feature Execute may start it: it isn't done or dropped, running, starting or queued.
+    func canExecute(_ featureId: Int64) -> Bool { executeRefusal(featureId) == nil }
+
+    /// Resume may reopen the feature's latest session: it has one, and no session or queued start is pending.
+    func canResume(_ featureId: Int64) -> Bool {
+        feature(id: featureId) != nil && latestRuns[featureId] != nil && !hasSession(featureId) && !isQueued(featureId)
+    }
+
+    /// Whether Execute applies to `ids`: several always open the bulk sheet (its plan reports skips), one must pass
+    /// `canExecute`.
+    func canExecute(selection ids: Set<Int64>) -> Bool {
+        switch ids.count {
+        case 0: false
+        case 1: canExecute(ids.first!)
+        default: true
+        }
+    }
+
+    /// The coordinator's background error, unless it's the one the user dismissed.
+    var bannerError: String? {
+        guard let error = coordinator.lastError, error != dismissedCoordinatorError else { return nil }
+        return error
+    }
+
+    /// Closes the banner: clears the coordinator's error and keeps the same message from coming straight back.
+    func dismissBannerError() {
+        if let error = coordinator.lastError { dismissedCoordinatorError = error }
+        coordinator.lastError = nil
+    }
+
     func hasRecentActivity(_ featureId: Int64) -> Bool {
         FeatureQuery.hasRecentActivity(lastNote: lastNoteDates[featureId], now: now)
     }
@@ -251,10 +299,16 @@ final class AppModel {
 
     // MARK: - Projects
 
-    /// Adds the folder at `url` as a project named after it. Throws `StoreError.duplicateProject` if it's tracked.
+    /// Adds the git repository containing `url` as a project. The project is the repo's main checkout, named after it,
+    /// even when `url` is a linked worktree or a subfolder. Throws `AddProjectError.notARepository` outside git, and
+    /// `StoreError.duplicateProject` if the repo is already tracked.
     @discardableResult
-    func addProject(at url: URL) throws -> Project {
-        let project = try store.addProject(Project(name: url.lastPathComponent, repoPath: url.path))
+    func addProject(at url: URL, git: GitRunner = GitRepo.system) throws -> Project {
+        guard let main = GitRepo.mainCheckout(of: url.path, git: git) else {
+            throw AddProjectError.notARepository(folder: (url.path as NSString).abbreviatingWithTildeInPath)
+        }
+        let mainURL = URL(fileURLWithPath: main, isDirectory: true)
+        let project = try store.addProject(Project(name: mainURL.lastPathComponent, repoPath: mainURL.path))
         reload()
         if let id = project.id { sidebarSelection = .project(id) }
         return project
@@ -353,11 +407,17 @@ final class AppModel {
 
     // MARK: - Execute
 
-    /// One feature starts straight away; several open the bulk confirmation sheet with the coordinator's plan.
+    /// One feature starts straight away (if `canExecute`); several open the bulk confirmation sheet with the
+    /// coordinator's plan, which reports the ones it skips.
     func requestExecute(featureIds: [Int64]) {
         guard !featureIds.isEmpty else { return }
         if featureIds.count == 1 {
-            run { try await $0.execute(featureId: featureIds[0]) }
+            let id = featureIds[0]
+            if let refusal = executeRefusal(id) {
+                errorMessage = refusal
+                return
+            }
+            run { try await $0.execute(featureId: id) }
             return
         }
         guard let plan = attempt({ try coordinator.plan(featureIds: featureIds) }) else { return }
@@ -383,6 +443,7 @@ final class AppModel {
     }
 
     func resume(featureId: Int64) {
+        guard canResume(featureId) else { return }
         run { try await $0.resume(featureId: featureId) }
     }
 
@@ -408,6 +469,16 @@ final class AppModel {
     }
 
     // MARK: - Helpers
+
+    enum AddProjectError: Error, Equatable, LocalizedError {
+        case notARepository(folder: String)
+
+        var errorDescription: String? {
+            switch self {
+            case .notARepository(let folder): "\(folder) isn't a git repository."
+            }
+        }
+    }
 
     @discardableResult
     private func attempt<T>(_ body: () throws -> T) -> T? {
