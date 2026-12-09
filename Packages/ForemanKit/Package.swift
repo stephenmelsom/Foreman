@@ -24,7 +24,10 @@ let package = Package(
         .executableTarget(name: "foreman-mcp", dependencies: ["ForemanMCPCore", .product(name: "MCP", package: "swift-sdk")]),
 
         .testTarget(name: "ForemanStoreTests", dependencies: ["ForemanStore"]),
-        .testTarget(name: "ForemanLaunchTests", dependencies: ["ForemanLaunch", "ForemanStore"]),
+        .testTarget(
+            name: "ForemanLaunchTests", dependencies: ["ForemanLaunch", "ForemanStore"],
+            // `gh` JSON output the parsers are tested against.
+            resources: [.copy("Fixtures")]),
         .testTarget(name: "ForemanMCPCoreTests", dependencies: ["ForemanMCPCore", "ForemanStore"]),
     ]
 )

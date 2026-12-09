@@ -123,6 +123,48 @@ actor FakePRChecker: PRStatusChecker {
     }
 }
 
+/// A `gh` that merges in memory: records every request, answers `mergeStatus` from `statuses`, and runs `onMerge`
+/// (e.g. to make the PR checker report it merged) or throws `failure`.
+actor FakePRMerger: PRMerger {
+    var statuses: [String: PRMergeStatus] = [:]
+    var repo = RepoMergeSettings(allowedMethods: [.squash, .merge, .rebase])
+    var failure: MergeFailure?
+    var onMerge: (@Sendable (MergeRequest) async -> PRMergeStatus?)?
+    private(set) var requests: [MergeRequest] = []
+    private(set) var disabled: [String] = []
+    private(set) var repoQueries: [RepoReference] = []
+
+    func set(_ status: PRMergeStatus) { statuses[status.url] = status }
+    func setRepo(_ settings: RepoMergeSettings) { repo = settings }
+    func setFailure(_ failure: MergeFailure?) { self.failure = failure }
+    /// After a successful merge, the PR's status becomes what `body` returns (unchanged if nil).
+    func setOnMerge(_ body: (@Sendable (MergeRequest) async -> PRMergeStatus?)?) { onMerge = body }
+
+    func mergeStatus(of prUrl: String) async throws -> PRMergeStatus {
+        guard let status = statuses[prUrl] else {
+            throw PRCheckError.ghFailed(url: prUrl, status: 1, message: "no pull requests found")
+        }
+        return status
+    }
+
+    func repoMergeSettings(_ repo: RepoReference) async throws -> RepoMergeSettings {
+        repoQueries.append(repo)
+        return self.repo
+    }
+
+    func merge(_ request: MergeRequest) async throws {
+        requests.append(request)
+        if let failure { throw failure }
+        if let next = await onMerge?(request) { statuses[request.url] = next }
+    }
+
+    func disableAutoMerge(prUrl: String) async throws {
+        disabled.append(prUrl)
+        if let failure { throw failure }
+        statuses[prUrl]?.autoMerge = nil
+    }
+}
+
 /// The words zsh splits `line` into (no rc files, nothing run): proves what the typed command line means.
 func shellWords(_ line: String) throws -> [String] {
     try zsh("for a in " + line + "; do printf '%s\\0' \"$a\"; done")

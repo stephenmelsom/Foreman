@@ -14,6 +14,8 @@
                 return model.projects.first?.id.map { .projectSettings($0) }
             case "sendBack":
                 return model.featureSelection.first.map { .sendBack($0) }
+            case "merge":
+                return model.featureSelection.first.map { .merge($0) }
             case "bulk":
                 return .bulkExecute(previewPlan(model.selectedFeatures))
             default:

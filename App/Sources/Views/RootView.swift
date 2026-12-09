@@ -69,8 +69,10 @@ private struct SheetContent: View {
             }
         case .bulkExecute(let plan):
             BulkExecuteSheet(model: model, plan: plan)
-        case .sendBack(let id):
-            SendBackSheet(model: model, featureId: id)
+        case .sendBack(let id, let note):
+            SendBackSheet(model: model, featureId: id, note: note)
+        case .merge(let id):
+            MergeSheet(model: model, featureId: id)
         case .cleanUpWorktrees(let plan):
             WorktreeCleanupSheet(model: model, plan: plan)
         }

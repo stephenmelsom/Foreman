@@ -69,6 +69,14 @@ func jsonRows(_ text: String) throws -> [[String: Any]] {
 }
 
 @Suite struct ToolSpecTests {
+    /// Merging is user-only: sessions open PRs, the human merges them in the app.
+    @Test func noToolCanMerge() {
+        for spec in ForemanSession.toolSpecs {
+            #expect(!spec.name.lowercased().contains("merge"))
+            #expect(!spec.argumentNames.contains { $0.lowercased().contains("merge") }, "\(spec.name)")
+        }
+    }
+
     @Test func specsCoverEveryToolWithObjectSchemas() throws {
         let names = ForemanSession.toolSpecs.map(\.name)
         #expect(names == [

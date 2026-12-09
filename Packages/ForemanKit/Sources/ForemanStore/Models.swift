@@ -52,6 +52,25 @@ public enum PRState: String, Codable, Sendable, CaseIterable, Hashable {
     case open, merged, closed
 }
 
+/// How a pull request is merged (`gh pr merge --squash|--merge|--rebase`).
+public enum MergeMethod: String, Codable, Sendable, CaseIterable, Hashable {
+    case squash, merge, rebase
+
+    /// Preference order when the project sets none: the first one the repo allows.
+    public static let preferenceOrder: [MergeMethod] = [.squash, .merge, .rebase]
+
+    public var title: String {
+        switch self {
+        case .squash: "Squash and merge"
+        case .merge: "Create a merge commit"
+        case .rebase: "Rebase and merge"
+        }
+    }
+
+    /// The `gh pr merge` flag.
+    public var flag: String { "--\(rawValue)" }
+}
+
 public enum NoteKind: String, Codable, Sendable, CaseIterable, Hashable {
     /// Free-form note.
     case note
@@ -85,6 +104,10 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var cleanUpOnMerge: Bool
     /// Cleaning up a feature's worktree also deletes its local branch, when that branch is merged.
     public var deleteMergedBranch: Bool
+    /// Merge from Foreman: the method the confirmation starts with. Nil: the first the repo allows.
+    public var mergeMethod: MergeMethod?
+    /// Merge from Foreman: whether "delete the branch" starts on (`gh pr merge --delete-branch`).
+    public var mergeDeletesBranch: Bool
     public var createdAt: Date
 
     public static let defaultDoneChecklist = """
@@ -107,6 +130,8 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         maxParallel: Int = 4,
         cleanUpOnMerge: Bool = false,
         deleteMergedBranch: Bool = false,
+        mergeMethod: MergeMethod? = nil,
+        mergeDeletesBranch: Bool = false,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -121,6 +146,8 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         self.maxParallel = maxParallel
         self.cleanUpOnMerge = cleanUpOnMerge
         self.deleteMergedBranch = deleteMergedBranch
+        self.mergeMethod = mergeMethod
+        self.mergeDeletesBranch = mergeDeletesBranch
         self.createdAt = createdAt
     }
 
@@ -134,6 +161,8 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         case maxParallel = "max_parallel"
         case cleanUpOnMerge = "clean_up_on_merge"
         case deleteMergedBranch = "delete_merged_branch"
+        case mergeMethod = "merge_method"
+        case mergeDeletesBranch = "merge_deletes_branch"
         case createdAt = "created_at"
     }
 }

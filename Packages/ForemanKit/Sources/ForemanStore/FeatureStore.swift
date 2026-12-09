@@ -123,6 +123,12 @@ public final class FeatureStore: Sendable {
                 t.add(column: "delete_merged_branch", .boolean).notNull().defaults(to: false)
             }
         }
+        migrator.registerMigration("v5-merge-defaults") { db in
+            try db.alter(table: "projects") { t in
+                t.add(column: "merge_method", .text)
+                t.add(column: "merge_deletes_branch", .boolean).notNull().defaults(to: false)
+            }
+        }
         return migrator
     }
 

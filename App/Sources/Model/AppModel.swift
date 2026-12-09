@@ -35,15 +35,19 @@ enum ActiveSheet: Identifiable, Equatable {
     case newFeature(projectId: Int64?)
     case projectSettings(Int64)
     case bulkExecute(BatchPlan)
-    case sendBack(Int64)
+    /// Send Back, its note prefilled (e.g. from a failed merge).
+    case sendBack(Int64, note: String = "")
     case cleanUpWorktrees(WorktreeCleanupPlan)
+    /// The merge confirmation of a review feature's PR.
+    case merge(Int64)
 
     var id: String {
         switch self {
         case .newFeature: "new"
         case .projectSettings(let id): "settings-\(id)"
         case .bulkExecute: "bulk"
-        case .sendBack(let id): "send-back-\(id)"
+        case .sendBack(let id, _): "send-back-\(id)"
+        case .merge(let id): "merge-\(id)"
         case .cleanUpWorktrees(let plan): "clean-up-\(plan.projectId)"
         }
     }
@@ -110,12 +114,13 @@ final class AppModel {
     /// toggles and the last-seen feature states.
     init(
         store: FeatureStore, launcher: any TerminalLauncher, prChecker: any PRStatusChecker,
-        configuration: AppConfiguration, notifier: (any FeatureNotifier)? = nil,
+        merger: (any PRMerger)? = nil, configuration: AppConfiguration, notifier: (any FeatureNotifier)? = nil,
         notificationDefaults: UserDefaults = .standard
     ) {
         self.store = store
         self.configuration = configuration
-        coordinator = ExecutionCoordinator(store: store, launcher: launcher, prChecker: prChecker)
+        coordinator = ExecutionCoordinator(
+            store: store, launcher: launcher, prChecker: prChecker, merger: merger ?? configuration.makeMerger())
         // Fakes never run claude, so Claude Code's workspace trust doesn't apply.
         if configuration.useFakes { coordinator.trustCheck = { _ in true } }
         if configuration.readsUserDefaults { coordinator.globalSettings = { AppSettings.globalSettings() } }
@@ -138,12 +143,12 @@ final class AppModel {
 
     convenience init(
         storePath: String, launcher: any TerminalLauncher, prChecker: any PRStatusChecker,
-        configuration: AppConfiguration, notifier: (any FeatureNotifier)? = nil,
+        merger: (any PRMerger)? = nil, configuration: AppConfiguration, notifier: (any FeatureNotifier)? = nil,
         notificationDefaults: UserDefaults = .standard
     ) throws {
         try self.init(
-            store: FeatureStore(path: storePath), launcher: launcher, prChecker: prChecker, configuration: configuration,
-            notifier: notifier, notificationDefaults: notificationDefaults)
+            store: FeatureStore(path: storePath), launcher: launcher, prChecker: prChecker, merger: merger,
+            configuration: configuration, notifier: notifier, notificationDefaults: notificationDefaults)
     }
 
     /// The app's model: the default database, and the launcher/checker `configuration` picks.
@@ -624,6 +629,63 @@ final class AppModel {
             }
             self?.reload()
         }
+    }
+
+    // MARK: - Merging
+
+    /// Why Merge can't start for the feature, or nil if it can: it must be in Review with a PR that isn't known to be
+    /// merged or closed. Whether the PR can actually merge is read when the confirmation opens.
+    func mergeRefusal(_ featureId: Int64) -> String? {
+        guard let feature = feature(id: featureId) else { return "Feature #\(featureId) no longer exists." }
+        if feature.status != .review { return "Only features in Review can be merged." }
+        if (feature.prUrl ?? "").trimmingCharacters(in: .whitespaces).isEmpty { return "No pull request is recorded." }
+        switch feature.prState {
+        case .merged: return "The pull request is already merged."
+        case .closed: return "The pull request was closed."
+        case .open, nil: break
+        }
+        if coordinator.merging.contains(featureId) { return "It is being merged." }
+        return nil
+    }
+
+    func canMerge(_ featureId: Int64) -> Bool { mergeRefusal(featureId) == nil }
+
+    /// Opens the merge confirmation (`ActiveSheet.merge`), which reads the PR before offering to merge it.
+    func requestMerge(featureId: Int64) {
+        if let refusal = mergeRefusal(featureId) {
+            errorMessage = refusal
+            return
+        }
+        activeSheet = .merge(featureId)
+    }
+
+    /// Auto-merge, a merge queue or a merge GitHub hasn't confirmed yet, as of the last merge or confirmation.
+    func pendingMerge(_ featureId: Int64) -> PendingMerge? { coordinator.pendingMerges[featureId] }
+
+    func prepareMerge(featureId: Int64) async throws -> MergePreparation {
+        try await coordinator.prepareMerge(featureId: featureId)
+    }
+
+    /// Merges after the user confirmed. Throws `MergeFailure` with gh's reason; reloads either way.
+    @discardableResult
+    func merge(_ preparation: MergePreparation, options: MergeOptions) async throws -> MergeOutcome {
+        defer { reload() }
+        return try await coordinator.merge(preparation, options: options)
+    }
+
+    func cancelAutoMerge(featureId: Int64) async throws {
+        defer { reload() }
+        try await coordinator.cancelAutoMerge(featureId: featureId)
+    }
+
+    /// What the project's repo allows, or nil if `gh` couldn't say.
+    func repoMergeSettings(projectId: Int64) async -> RepoMergeSettings? {
+        try? await coordinator.repoMergeSettings(projectId: projectId)
+    }
+
+    /// Opens Send Back with `note` prefilled.
+    func requestSendBack(featureId: Int64, note: String = "") {
+        activeSheet = .sendBack(featureId, note: note)
     }
 
     /// Runs a coordinator action, shows its error, and reloads afterwards.
