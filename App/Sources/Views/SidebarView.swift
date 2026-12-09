@@ -33,6 +33,10 @@ struct SidebarView: View {
                                 if let id = project.id { model.openTrustTab(projectId: id) }
                             }
                             .help("Opens claude in this repo so you can accept its trust dialog, which --worktree sessions need.")
+                            Button("Clean Up Closed Worktrees…") {
+                                if let id = project.id { model.requestWorktreeCleanup(projectId: id) }
+                            }
+                            .help("Lists the worktrees of done and dropped features, then removes the clean ones.")
                             Divider()
                             Button("Remove…", role: .destructive) { projectToRemove = project }
                         }

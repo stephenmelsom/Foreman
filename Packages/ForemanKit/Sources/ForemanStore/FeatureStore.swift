@@ -81,6 +81,48 @@ public final class FeatureStore: Sendable {
                 t.column("started_at", .datetime).notNull()
             }
         }
+        migrator.registerMigration("v2-run-ended-at") { db in
+            try db.alter(table: "runs") { t in
+                t.add(column: "ended_at", .datetime)
+            }
+        }
+        migrator.registerMigration("v3-model-effort") { db in
+            for table in ["projects", "features", "runs"] {
+                try db.alter(table: table) { t in
+                    t.add(column: "model", .text)
+                    t.add(column: "effort", .text)
+                }
+            }
+            // A `--model` or `--effort` typed into a project's extra args moves to the new field, when the shell would
+            // have taken it literally (and, for effort, it is a valid level). Others stay put; Project Settings warns.
+            let rows = try Row.fetchAll(db, sql: "SELECT id, extra_claude_args FROM projects")
+            for row in rows {
+                let id: Int64 = row["id"]
+                var extra: String = row["extra_claude_args"]
+                var model: String?
+                var effort: ClaudeEffort?
+                let foundModel = ClaudeOptions.extract("--model", fromExtraArgs: extra)
+                if let value = foundModel.value, foundModel.isLiteral {
+                    model = value
+                    extra = foundModel.remaining
+                }
+                let foundEffort = ClaudeOptions.extract("--effort", fromExtraArgs: extra)
+                if foundEffort.isLiteral, let value = try? ClaudeEffort.parse(foundEffort.value) {
+                    effort = value
+                    extra = foundEffort.remaining
+                }
+                guard model != nil || effort != nil else { continue }
+                try db.execute(
+                    sql: "UPDATE projects SET model = ?, effort = ?, extra_claude_args = ? WHERE id = ?",
+                    arguments: [model, effort?.rawValue, extra, id])
+            }
+        }
+        migrator.registerMigration("v4-worktree-cleanup") { db in
+            try db.alter(table: "projects") { t in
+                t.add(column: "clean_up_on_merge", .boolean).notNull().defaults(to: false)
+                t.add(column: "delete_merged_branch", .boolean).notNull().defaults(to: false)
+            }
+        }
         return migrator
     }
 
@@ -107,6 +149,7 @@ public final class FeatureStore: Sendable {
     public func addProject(_ project: Project) throws -> Project {
         var project = project
         project.repoPath = Self.normalise(project.repoPath)
+        project.model = ClaudeModel.normalise(project.model)
         if try self.project(repoPath: project.repoPath) != nil { throw StoreError.duplicateProject(project.repoPath) }
         return try dbPool.write { db in
             try project.insert(db)
@@ -114,7 +157,10 @@ public final class FeatureStore: Sendable {
         }
     }
 
+    /// Saves every field of `project`. A blank `model` is stored as nil.
     public func updateProject(_ project: Project) throws {
+        var project = project
+        project.model = ClaudeModel.normalise(project.model)
         try dbPool.write { db in try project.update(db) }
     }
 
@@ -153,12 +199,15 @@ public final class FeatureStore: Sendable {
         acceptance: String = "",
         status: FeatureStatus = .idea,
         priority: Int = 0,
+        model: String? = nil,
+        effort: ClaudeEffort? = nil,
         createdBy: String = "user"
     ) throws -> Feature {
         let now = Date()
         var feature = Feature(
             projectId: projectId, title: title, body: body, acceptance: acceptance, status: status,
-            priority: priority, createdBy: createdBy, createdAt: now, updatedAt: now)
+            priority: priority, model: ClaudeModel.normalise(model), effort: effort, createdBy: createdBy,
+            createdAt: now, updatedAt: now)
         return try dbPool.write { db in
             guard try Project.exists(db, key: projectId) else { throw StoreError.noSuchProject(projectId) }
             try feature.insert(db)
@@ -286,6 +335,28 @@ public final class FeatureStore: Sendable {
         }
     }
 
+    /// Records that run `runId`'s terminal is gone, once: if the run is already marked ended (by an earlier poll, or
+    /// another app instance) nothing is written and nil is returned. Otherwise sets `endedAt` and, if the feature is
+    /// still `in_progress`, adds a `note` by `author` with `body` in the same transaction, and returns that note.
+    /// If it isn't, the note is `otherwise` (none if nil).
+    @discardableResult
+    public func endRun(
+        runId: Int64, at date: Date = Date(), author: String, noteIfInProgress body: String,
+        otherwise: String? = nil
+    ) throws -> Note? {
+        try dbPool.write { db in
+            try db.execute(
+                sql: "UPDATE runs SET ended_at = ? WHERE id = ? AND ended_at IS NULL", arguments: [date, runId])
+            guard db.changesCount > 0, let run = try Run.fetchOne(db, key: runId),
+                let feature = try Feature.fetchOne(db, key: run.featureId),
+                let text = feature.status == .inProgress ? body : otherwise
+            else { return nil }
+            var note = Note(featureId: run.featureId, author: author, kind: .note, body: text, createdAt: date)
+            try note.insert(db)
+            return note
+        }
+    }
+
     // MARK: - Helpers
 
     /// Standardised absolute path without a trailing slash, symlinks resolved.
@@ -307,16 +378,26 @@ public struct FeatureChange: Sendable, Equatable {
     public var branch: String?
     public var prUrl: String?
     public var prState: PRState?
+    /// The feature's model override. A blank string clears it (back to the project's).
+    public var model: String?
+    /// The feature's effort override.
+    public var effort: ClaudeEffort?
     public var clearBranch = false
     public var clearPR = false
+    /// Clears the effort override (back to the project's). `effort`, if also set, wins.
+    public var clearEffort = false
     /// Appended to the automatic status note (e.g. "changes requested: …").
     public var statusNote: String?
 
     public init(
         title: String? = nil, body: String? = nil, acceptance: String? = nil, status: FeatureStatus? = nil,
         priority: Int? = nil, branch: String? = nil, prUrl: String? = nil, prState: PRState? = nil,
-        clearBranch: Bool = false, clearPR: Bool = false, statusNote: String? = nil
+        model: String? = nil, effort: ClaudeEffort? = nil, clearBranch: Bool = false, clearPR: Bool = false,
+        clearEffort: Bool = false, statusNote: String? = nil
     ) {
+        self.model = model
+        self.effort = effort
+        self.clearEffort = clearEffort
         self.title = title
         self.body = body
         self.acceptance = acceptance
@@ -336,6 +417,9 @@ public struct FeatureChange: Sendable, Equatable {
         if let acceptance { feature.acceptance = acceptance }
         if let status { feature.status = status }
         if let priority { feature.priority = priority }
+        if let model { feature.model = ClaudeModel.normalise(model) }
+        if clearEffort { feature.effort = nil }
+        if let effort { feature.effort = effort }
         if clearBranch { feature.branch = nil }
         if let branch { feature.branch = branch }
         if clearPR {

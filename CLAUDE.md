@@ -2,23 +2,34 @@
 
 # Foreman
 
-A local Mac app for tracking feature work across repos. Features live in a SQLite database. **Execute** opens a
-Ghostty tab running `claude --dangerously-skip-permissions` on a feature, and bulk Execute opens many at once.
-Claude Code sessions read and write the same database through the `foreman` plugin's MCP server.
+A local Mac app for tracking feature work across repos. Features live in a SQLite database. **Execute** starts
+`claude --dangerously-skip-permissions` on a feature in a detached tmux session (or, if Settings say so, a Ghostty
+tab), and bulk Execute starts many at once. **Focus** shows a session in a single Ghostty viewer tab. Claude Code
+sessions read and write the same database through the `foreman` plugin's MCP server.
 
 ## Layout
 - `Packages/ForemanKit`: the headless engine. Run `swift test` here.
   - `ForemanStore`: the GRDB models (`Project`, `Feature`, `Note`, `Run`), migrations, `FeatureStore`,
-    `DoneContract` and `ChangeWatcher`. Database: `DatabaseLocation.path()`, which is `$FOREMAN_DB` or
+    `DoneContract` and `ChangeWatcher`. `SessionSettings` + `SettingLayers` hold the per-session settings (model,
+    effort) and their layering, feature > batch > project > global. Add new per-session settings there. Database: `DatabaseLocation.path()`, which is `$FOREMAN_DB` or
     `~/Library/Application Support/Foreman/foreman.db`.
   - `ForemanLaunch`:
     - `ClaudeCommand` builds the claude command lines.
-    - `GhosttyLauncher` (`TerminalLauncher`) drives Ghostty over AppleScript.
+    - `TerminalLauncher` implementations: `TmuxLauncher` runs sessions on Foreman's own tmux server (`-L foreman`,
+      config `TmuxConfig`) and shows them through one viewer tab; `GhosttyLauncher` drives Ghostty over AppleScript
+      (tabs, and the viewer); `RoutingLauncher` sends new sessions to the one Settings pick and everything else by
+      terminal id (`foreman-<id>` is tmux, a UUID is Ghostty).
     - `BatchPlanner` decides what a bulk Execute starts, queues or skips.
     - `GitHubCLIStatusChecker` (`PRStatusChecker`) reads PR state through `gh`.
-    - `ExecutionCoordinator` is the app's single entry point for running features.
+    - `ExecutionCoordinator` is the app's single entry point for running features (and cleaning up their worktrees).
+    - `WorktreeCleaner` (+ `WorktreeGit`) finds and removes closed features' `.claude/worktrees/<name>`, never forced.
+      Tests use real worktrees of a temp repo (`TempRepo`), never the user's repos.
   - `ForemanMCPCore` + `foreman-mcp`: the stdio MCP server the plugin runs.
 - `App/Sources`: the SwiftUI app (macOS 26). `App/Tests`: Swift Testing (`@testable import Foreman`).
+  - `Notifications/`: macOS notifications. `NotificationKind` lists the events (each has a Settings toggle);
+    `FeatureStateTracker` finds status/PR changes against a last-seen state kept in `UserDefaults`, and
+    `ExecutionCoordinator.onEvent` reports queue starts, queued launch failures and ended sessions. Tests pass a
+    recording `FeatureNotifier`; never post real notifications from a test.
 - `plugin/`: the Claude Code plugin (MCP server launcher, skill, SessionStart hook). `.claude-plugin/marketplace.json`
   makes this repo a local marketplace for it.
 - `project.yml`: XcodeGen. Run `xcodegen generate` after adding or removing app files. The `.xcodeproj` is committed.
@@ -39,7 +50,8 @@ Claude Code sessions read and write the same database through the `foreman` plug
 - **Tests**:
   - Use Swift Testing (`import Testing`), with real assertions, not just "doesn't crash".
   - Use temp-file databases only (`FeatureStore(path:)` on a temp dir); never touch the real database.
-  - Never drive the real Ghostty or `gh` in a test: use fakes of `TerminalLauncher` / `PRStatusChecker`.
+  - Never drive the real Ghostty or `gh` in a test: use fakes of `TerminalLauncher` / `PRStatusChecker`. Real tmux
+    is fine, only on a throwaway socket (`TmuxSandbox`, killed when the test ends), never `-L foreman`.
 - **Builds by several agents at once**: give each agent its own build dir, `swift test --scratch-path .build/<name>`
   and `xcodebuild … -derivedDataPath .build/xcode-<name>`.
 

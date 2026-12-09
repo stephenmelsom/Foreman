@@ -12,13 +12,17 @@ final class TempModel {
     let path: String
     let model: AppModel
 
-    init(watchChanges: Bool = false, launcher: FakeLauncher = FakeLauncher()) throws {
+    init(
+        watchChanges: Bool = false, launcher: FakeLauncher = FakeLauncher(), notifier: (any FeatureNotifier)? = nil,
+        defaults: UserDefaults = .standard
+    ) throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("foreman-app-tests-\(UUID().uuidString)")
         path = dir.appendingPathComponent("foreman.db").path
         var configuration = AppConfiguration.testing
         configuration.watchChanges = watchChanges
         model = try AppModel(
-            storePath: path, launcher: launcher, prChecker: FakePRStatusChecker(), configuration: configuration)
+            storePath: path, launcher: launcher, prChecker: FakePRStatusChecker(), configuration: configuration,
+            notifier: notifier, notificationDefaults: defaults)
         model.simulatedLiveIds = []
     }
 

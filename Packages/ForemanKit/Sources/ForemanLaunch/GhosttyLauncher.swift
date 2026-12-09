@@ -68,7 +68,25 @@ public final class GhosttyLauncher: TerminalLauncher {
         guard isInstalled(), isRunning() else { return [] }
         return GhosttyScript.parseIds(try await runScript(GhosttyScript.liveTerminalIds))
     }
+
+    public func activate() async throws {
+        guard isInstalled() else { throw LaunchError.ghosttyNotInstalled }
+        _ = try await runScript(GhosttyScript.activate)
+    }
 }
+
+/// The terminal app `TmuxLauncher` shows its sessions in: it opens tabs (running `tmux attach`), focuses them, and
+/// comes to the front. `GhosttyLauncher` is the real one.
+public protocol TerminalViewer: Sendable {
+    /// As `TerminalLauncher.open`.
+    func open(_ specs: [LaunchSpec], newWindow: Bool) async throws -> [LaunchedTerminal]
+    /// Brings the tab to the front; throws if it no longer exists.
+    func focus(terminalId: String) async throws
+    /// Brings the app to the front.
+    func activate() async throws
+}
+
+extension GhosttyLauncher: TerminalViewer {}
 
 /// Runs AppleScript with `/usr/bin/osascript`, one process per script.
 ///

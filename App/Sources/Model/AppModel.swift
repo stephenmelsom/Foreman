@@ -36,6 +36,7 @@ enum ActiveSheet: Identifiable, Equatable {
     case projectSettings(Int64)
     case bulkExecute(BatchPlan)
     case sendBack(Int64)
+    case cleanUpWorktrees(WorktreeCleanupPlan)
 
     var id: String {
         switch self {
@@ -43,6 +44,7 @@ enum ActiveSheet: Identifiable, Equatable {
         case .projectSettings(let id): "settings-\(id)"
         case .bulkExecute: "bulk"
         case .sendBack(let id): "send-back-\(id)"
+        case .cleanUpWorktrees(let plan): "clean-up-\(plan.projectId)"
         }
     }
 }
@@ -58,6 +60,10 @@ final class AppModel {
     let coordinator: ExecutionCoordinator
     let configuration: AppConfiguration
     @ObservationIgnored private let watcher: ChangeWatcher?
+    /// Nil when notifications are off (`AppConfiguration.postNotifications`) and no notifier was passed.
+    @ObservationIgnored let notifications: NotificationController?
+    /// Brings the main window forward (set by the window, which has the `openWindow` action).
+    @ObservationIgnored var openMainWindow: (() -> Void)?
 
     // MARK: Data (from the store)
 
@@ -100,15 +106,30 @@ final class AppModel {
 
     // MARK: - Init
 
-    init(store: FeatureStore, launcher: any TerminalLauncher, prChecker: any PRStatusChecker, configuration: AppConfiguration) {
+    /// `notifier` replaces the real `UserNotificationsNotifier` (tests); `notificationDefaults` holds the Settings
+    /// toggles and the last-seen feature states.
+    init(
+        store: FeatureStore, launcher: any TerminalLauncher, prChecker: any PRStatusChecker,
+        configuration: AppConfiguration, notifier: (any FeatureNotifier)? = nil,
+        notificationDefaults: UserDefaults = .standard
+    ) {
         self.store = store
         self.configuration = configuration
         coordinator = ExecutionCoordinator(store: store, launcher: launcher, prChecker: prChecker)
         // Fakes never run claude, so Claude Code's workspace trust doesn't apply.
         if configuration.useFakes { coordinator.trustCheck = { _ in true } }
+        if configuration.readsUserDefaults { coordinator.globalSettings = { AppSettings.globalSettings() } }
         watcher = configuration.watchChanges ? try? ChangeWatcher(store: store) : nil
+        if let notifier = notifier ?? (configuration.postNotifications ? UserNotificationsNotifier() : nil) {
+            notifications = NotificationController(
+                notifier: notifier, defaults: notificationDefaults, databasePath: store.path)
+        } else {
+            notifications = nil
+        }
         if configuration.simulateLiveness { simulatedLiveIds = [] }
         reload()
+        notifications?.notifier.onOpen = { [weak self] id in self?.reveal(featureId: id) }
+        coordinator.onEvent = { [weak self] event in self?.notify(event) }
         featureSelection = configuration.initialSelection.intersection(features.map(\.key))
         #if DEBUG
             if let sheet = configuration.initialSheet { activeSheet = DebugSheets.sheet(named: sheet, model: self) }
@@ -116,9 +137,13 @@ final class AppModel {
     }
 
     convenience init(
-        storePath: String, launcher: any TerminalLauncher, prChecker: any PRStatusChecker, configuration: AppConfiguration
+        storePath: String, launcher: any TerminalLauncher, prChecker: any PRStatusChecker,
+        configuration: AppConfiguration, notifier: (any FeatureNotifier)? = nil,
+        notificationDefaults: UserDefaults = .standard
     ) throws {
-        try self.init(store: FeatureStore(path: storePath), launcher: launcher, prChecker: prChecker, configuration: configuration)
+        try self.init(
+            store: FeatureStore(path: storePath), launcher: launcher, prChecker: prChecker, configuration: configuration,
+            notifier: notifier, notificationDefaults: notificationDefaults)
     }
 
     /// The app's model: the default database, and the launcher/checker `configuration` picks.
@@ -128,7 +153,8 @@ final class AppModel {
             if configuration.seedDemo { try DemoSeeder.seedIfEmpty(store) }
         #endif
         return AppModel(
-            store: store, launcher: configuration.makeLauncher(), prChecker: configuration.makePRChecker(),
+            store: store, launcher: configuration.makeLauncher(databasePath: store.path),
+            prChecker: configuration.makePRChecker(),
             configuration: configuration)
     }
 
@@ -136,6 +162,7 @@ final class AppModel {
     /// Safe to call more than once.
     func start() {
         guard tasks.isEmpty else { return }
+        notifications?.notifier.requestAuthorization()
         if let watcher {
             let changes = watcher.changes()
             tasks.append(Task { [weak self] in
@@ -175,6 +202,9 @@ final class AppModel {
             if features != self.features { self.features = features }
             if runs != latestRuns { latestRuns = runs }
             if notes != lastNoteDates { lastNoteDates = notes }
+            notifications?.featuresChanged(
+                features, projectNames: projectNames,
+                statusAuthor: { [store] id in try? store.notes(featureId: id).last { $0.kind == .status }?.author })
             now = Date()
             if simulatedLiveIds != nil, configuration.simulateLiveness {
                 let live = Set(features.filter { $0.status == .inProgress && runs[$0.key] != nil }.map(\.key))
@@ -205,6 +235,28 @@ final class AppModel {
         if detail != selectedDetail { selectedDetail = detail }
     }
 
+    // MARK: - Notifications
+
+    private func notify(_ event: CoordinatorEvent) {
+        notifications?.handle(event, feature: try? store.feature(id: event.featureId), projectNames: projectNames)
+    }
+
+    /// Shows the feature: selects it (widening the sidebar scope and clearing the search if they hide it) and brings
+    /// the window forward. What clicking a notification does.
+    func reveal(featureId: Int64) {
+        reload()
+        guard let feature = feature(id: featureId) else { return }
+        if let scope = sidebarSelection, !FeatureQuery.inScope(feature, scope: scope, isLive: isLive) {
+            sidebarSelection = .allFeatures
+        }
+        if !FeatureQuery.matches(feature, terms: FeatureQuery.searchTerms(searchText), projectName: projectNames[feature.projectId]) {
+            searchText = ""
+        }
+        featureSelection = [featureId]
+        NSApp?.activate()
+        openMainWindow?()
+    }
+
     var projectsById: [Int64: Project] {
         Dictionary(uniqueKeysWithValues: projects.compactMap { p in p.id.map { ($0, p) } })
     }
@@ -221,6 +273,16 @@ final class AppModel {
     }
 
     func isQueued(_ featureId: Int64) -> Bool { coordinator.queue.contains(featureId) }
+
+    /// The session ended while the feature is in progress: it has a run, but nothing is open, starting or queued
+    /// (`ExecutionCoordinator.isStalled`). Resume or Send Back to Ready clears it.
+    func isStalled(_ feature: Feature) -> Bool {
+        if simulatedLiveIds != nil {
+            let id = feature.key
+            return feature.status == .inProgress && latestRuns[id] != nil && !hasSession(id) && !isQueued(id)
+        }
+        return coordinator.isStalled(feature)
+    }
 
     /// A session for the feature is open or being opened, so starting another would run two at once.
     private func hasSession(_ featureId: Int64) -> Bool {
@@ -340,12 +402,13 @@ final class AppModel {
 
     @discardableResult
     func createFeature(
-        projectId: Int64, title: String, body: String, acceptance: String, priority: Int, status: FeatureStatus
+        projectId: Int64, title: String, body: String, acceptance: String, priority: Int, status: FeatureStatus,
+        settings: SessionSettings = .none
     ) -> Feature? {
         let created = attempt {
             try store.createFeature(
                 projectId: projectId, title: title, body: body, acceptance: acceptance, status: status,
-                priority: priority, createdBy: Author.user)
+                priority: priority, model: settings.model, effort: settings.effort, createdBy: Author.user)
         }
         reload()
         guard let created, let id = created.id else { return nil }
@@ -395,6 +458,11 @@ final class AppModel {
         setStatus(featureId: featureId, to: .inProgress, statusNote: text)
     }
 
+    /// A stalled feature goes back to Ready, so it can be executed afresh later.
+    func sendBackToReady(featureId: Int64) {
+        setStatus(featureId: featureId, to: .ready, statusNote: "session ended")
+    }
+
     func drop(featureId: Int64) {
         setStatus(featureId: featureId, to: .dropped)
     }
@@ -439,8 +507,22 @@ final class AppModel {
         requestExecute(featureIds: ids)
     }
 
-    func start(_ plan: BatchPlan) {
-        run { try await $0.execute(plan) }
+    /// Starts a bulk Execute. `settings` override those of every feature that doesn't set them itself.
+    func start(_ plan: BatchPlan, settings: SessionSettings = .none) {
+        run { try await $0.execute(plan, settings: settings) }
+    }
+
+    /// A feature's settings at every level, for showing what applies and where it comes from.
+    func settingLayers(feature: Feature?, projectId: Int64?, batch: SessionSettings = .none)
+        -> (model: SettingLayers<String>, effort: SettingLayers<ClaudeEffort>)
+    {
+        let own = feature?.sessionSettings ?? .none
+        let defaults = projectId.flatMap { self.project(id: $0) }?.sessionSettings ?? .none
+        let global = configuration.readsUserDefaults ? AppSettings.globalSettings() : .none
+        return (
+            SettingLayers(feature: own.model, batch: batch.model, project: defaults.model, global: global.model),
+            SettingLayers(feature: own.effort, batch: batch.effort, project: defaults.effort, global: global.effort)
+        )
     }
 
     func resume(featureId: Int64) {
@@ -452,6 +534,17 @@ final class AppModel {
         run { try await $0.focus(featureId: featureId) }
     }
 
+    /// Whether the feature's latest session runs in tmux, so its screen can be previewed (and Focus works on it
+    /// after claude exits, while tmux keeps the pane).
+    func hasSessionPreview(_ featureId: Int64) -> Bool {
+        simulatedLiveIds == nil && coordinator.supportsSessionIO(featureId: featureId)
+    }
+
+    /// The last lines of the feature's tmux session, or nil if there is none (any more).
+    func recentOutput(featureId: Int64, lines: Int) async -> String? {
+        try? await coordinator.recentOutput(featureId: featureId, lines: lines)
+    }
+
     /// Opens plain `claude` in the project's repo so the user can accept Claude Code's trust dialog.
     func openTrustTab(projectId: Int64) {
         run { try await $0.openTrustTab(projectId: projectId) }
@@ -459,6 +552,78 @@ final class AppModel {
 
     func removeFromQueue(featureId: Int64) {
         coordinator.removeFromQueue(featureId: featureId)
+    }
+
+    // MARK: - Worktree cleanup
+
+    /// The feature's worktree folder (`<repo>/.claude/worktrees/<name>` of its latest run with one), if it exists.
+    func worktreePath(_ detail: FeatureDetail) -> String? {
+        guard let name = WorktreeCleaner.worktreeName(runs: detail.runs) else { return nil }
+        let path = WorktreeCleaner.path(repo: detail.project.repoPath, name: name)
+        return ClaudeCommand.directoryExists(path) ? path : nil
+    }
+
+    /// Whether the worktree of the feature's latest run still exists (the list's quick check; the detail uses
+    /// `worktreePath`).
+    func hasWorktree(_ featureId: Int64) -> Bool {
+        guard let name = latestRuns[featureId]?.worktreeName, !name.isEmpty, let feature = feature(id: featureId),
+            let project = project(id: feature.projectId)
+        else { return false }
+        return ClaudeCommand.directoryExists(WorktreeCleaner.path(repo: project.repoPath, name: name))
+    }
+
+    /// Why Clean Up Worktree can't run for the feature now, or nil if it can. Uncommitted changes are only found when
+    /// it runs (it reports them then).
+    func worktreeCleanupRefusal(_ featureId: Int64) -> String? {
+        guard let feature = feature(id: featureId) else { return "Feature #\(featureId) no longer exists." }
+        if !feature.status.isClosed { return "Only done or dropped features' worktrees are cleaned up." }
+        if hasSession(featureId) || isQueued(featureId) { return "Its session is still open. Close the terminal first." }
+        return nil
+    }
+
+    /// Removes the feature's worktree (`git worktree remove`, never forced). If Foreman keeps it, says why.
+    func cleanUpWorktree(featureId: Int64) {
+        if let refusal = worktreeCleanupRefusal(featureId) {
+            errorMessage = refusal
+            return
+        }
+        let coordinator = coordinator
+        Task { [weak self] in
+            do {
+                let report = try await coordinator.cleanUpWorktree(featureId: featureId)
+                if !report.removed { self?.errorMessage = report.summary }
+            } catch {
+                self?.errorMessage = error.localizedDescription
+            }
+            self?.reload()
+        }
+    }
+
+    /// Lists the project's done and dropped features that still have a worktree, then asks for confirmation
+    /// (`ActiveSheet.cleanUpWorktrees`).
+    func requestWorktreeCleanup(projectId: Int64) {
+        let coordinator = coordinator
+        Task { [weak self] in
+            do {
+                let plan = try await coordinator.planWorktreeCleanup(projectId: projectId)
+                self?.activeSheet = .cleanUpWorktrees(plan)
+            } catch {
+                self?.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// Removes the plan's removable worktrees (each checked again first). Says which were kept after all, and why.
+    func cleanUpWorktrees(_ plan: WorktreeCleanupPlan) {
+        let coordinator = coordinator
+        Task { [weak self] in
+            let reports = await coordinator.cleanUpWorktrees(plan)
+            let kept = reports.filter { !$0.removed }
+            if !kept.isEmpty {
+                self?.errorMessage = kept.map { "#\($0.id): \($0.summary)" }.joined(separator: "\n\n")
+            }
+            self?.reload()
+        }
     }
 
     /// Runs a coordinator action, shows its error, and reloads afterwards.

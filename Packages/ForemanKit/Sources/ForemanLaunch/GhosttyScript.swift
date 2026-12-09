@@ -78,12 +78,15 @@ public enum GhosttyScript {
                 "set cfg to new surface configuration",
                 "set initial working directory of cfg to \(literal(spec.workingDirectory))",
                 "set initial input of cfg to \(literal(spec.commandLine)) & linefeed",
-            ] + placement + [
-                "set name override of t to \(literal(spec.tabTitle))",
-                "return (id of w) & linefeed & (id of focused terminal of t)",
-            ]
+            ] + placement
+            // An empty title leaves the tab to the terminal's own title (tmux sets it for its viewer tab).
+            + (spec.tabTitle.isEmpty ? [] : ["set name override of t to \(literal(spec.tabTitle))"])
+            + ["return (id of w) & linefeed & (id of focused terminal of t)"]
         return tell(body)
     }
+
+    /// Brings Ghostty to the front.
+    public static let activate = tell(["activate"])
 
     /// Focuses the terminal (its window and tab come to the front) and activates Ghostty.
     /// Fails with -1728 if no terminal has that id.

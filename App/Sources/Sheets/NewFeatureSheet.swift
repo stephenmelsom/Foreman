@@ -11,6 +11,8 @@ struct NewFeatureSheet: View {
     @State private var acceptance = ""
     @State private var priority = 0
     @State private var status: FeatureStatus = .idea
+    @State private var modelText = ""
+    @State private var effort: ClaudeEffort?
 
     /// `initialProjectId` seeds the picker once; later changes to it are ignored.
     init(model: AppModel, initialProjectId: Int64?) {
@@ -39,6 +41,14 @@ struct NewFeatureSheet: View {
                 Stepper(value: $priority, in: 0...9) {
                     LabeledContent("Priority", value: priority == 0 ? "Normal" : "\(priority)")
                 }
+                let layers = model.settingLayers(feature: nil, projectId: projectId)
+                LabeledContent("Model") {
+                    ModelField(text: $modelText, placeholder: inheritedPrompt(layers.model, below: .feature) { $0 })
+                }
+                LabeledContent("Effort") {
+                    EffortPicker(
+                        effort: $effort, placeholder: inheritedPrompt(layers.effort, below: .feature, describe: \.rawValue))
+                }
                 Section("Spec") {
                     SheetTextEditor(text: $spec, minHeight: 120)
                 }
@@ -56,14 +66,15 @@ struct NewFeatureSheet: View {
                     .disabled(!canCreate)
             }
         }
-        .frame(width: 520, height: 560)
+        .frame(width: 520, height: 620)
     }
 
     private func create() {
         guard let projectId, canCreate else { return }
         model.createFeature(
             projectId: projectId, title: title.trimmingCharacters(in: .whitespacesAndNewlines), body: spec,
-            acceptance: acceptance, priority: priority, status: status)
+            acceptance: acceptance, priority: priority, status: status,
+            settings: SessionSettings(model: modelText, effort: effort))
         dismiss()
     }
 }

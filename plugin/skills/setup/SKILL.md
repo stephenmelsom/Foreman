@@ -64,7 +64,12 @@ place. Turn it off only if the repo can't work from a worktree (say so in your p
 **`max_parallel`**: about 4 for light repos, 2–3 for heavy native builds, 1 when sessions share a scarce resource
 (a device, a port, a single test database).
 
-**`extra_claude_args`**: leave empty unless the user asks (e.g. `--model …`).
+**`model` / `effort`**: leave unset unless the user asks. Then the app's global default applies, or else claude's
+own. `model` is an alias (`opus`, `sonnet`, `haiku`, `fable`) or a full model id. `effort` is one of `low`, `medium`,
+`high`, `xhigh`, `max`. Features can override both.
+
+**`extra_claude_args`**: leave empty unless the user asks (e.g. `--add-dir …`). Use `model`/`effort` for those
+flags, not this.
 
 ## 4. Confirm, then write
 

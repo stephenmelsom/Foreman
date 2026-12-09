@@ -49,6 +49,26 @@ import Testing
         #expect(!model.canResume(f), "the session is still open")
     }
 
+    @Test func stalledNeedsInProgressARunAndNoSession() throws {
+        let temp = try TempModel()
+        let model = temp.model
+        let p = try temp.addProject("p")
+        let working = try temp.store.createFeature(projectId: p, title: "working", status: .inProgress).key
+        let fresh = try temp.store.createFeature(projectId: p, title: "fresh", status: .inProgress).key
+        let reviewing = try temp.store.createFeature(projectId: p, title: "review", status: .review).key
+        for id in [working, reviewing] {
+            try temp.store.addRun(Run(featureId: id, sessionId: "s-\(id)", workingDirectory: temp.dir.path))
+        }
+        model.reload()
+        func stalled(_ id: Int64) throws -> Bool { model.isStalled(try #require(model.feature(id: id))) }
+
+        #expect(try stalled(working))
+        #expect(try !stalled(fresh), "never executed")
+        #expect(try !stalled(reviewing), "in review, not in progress")
+        model.simulatedLiveIds = [working]
+        #expect(try !stalled(working), "its session is open")
+    }
+
     @Test func refusedSingleExecuteOpensNothingAndSaysWhy() async throws {
         let launcher = FakeLauncher()
         let temp = try TempModel(launcher: launcher)

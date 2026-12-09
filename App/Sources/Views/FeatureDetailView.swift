@@ -8,14 +8,38 @@ struct FeatureDetailView: View {
     let model: AppModel
     let detail: FeatureDetail
 
+    /// The tmux session's last lines, refreshed while it's shown; nil without a tmux session.
+    @State private var sessionOutput: String?
+
     private var feature: Feature { detail.feature }
     private var featureId: Int64 { feature.key }
 
     var body: some View {
         let isLive = model.isLive(featureId)
+        let hasPreview = model.hasSessionPreview(featureId)
         Form {
+            if model.isStalled(feature) {
+                Section {
+                    SessionEndedBanner(model: model, featureId: featureId)
+                }
+            }
+
             Section {
                 DetailHeader(model: model, detail: detail, isLive: isLive, isQueued: model.isQueued(featureId))
+            }
+
+            if hasPreview, let sessionOutput {
+                Section {
+                    SessionPreview(output: sessionOutput)
+                } header: {
+                    HStack {
+                        Text(isLive ? "Session" : "Session (ended)")
+                        Spacer()
+                        Button("Show in Ghostty") { model.focus(featureId: featureId) }
+                            .buttonStyle(.link)
+                            .font(.callout)
+                    }
+                }
             }
 
             Section("Details") {
@@ -34,6 +58,20 @@ struct FeatureDetailView: View {
                     }
                 }
                 LabeledContent("Project", value: detail.project.name)
+                let layers = model.settingLayers(feature: feature, projectId: feature.projectId)
+                LabeledContent("Model") {
+                    CommittingModelField(
+                        stored: feature.model ?? "",
+                        placeholder: inheritedPrompt(layers.model, below: .feature) { $0 }
+                    ) { [model, featureId] text in
+                        model.updateFeature(id: featureId, FeatureChange(model: text))
+                    }
+                }
+                LabeledContent("Effort") {
+                    EffortPicker(
+                        effort: effortBinding,
+                        placeholder: inheritedPrompt(layers.effort, below: .feature, describe: \.rawValue))
+                }
                 BranchAndPRRows(feature: feature)
             }
 
@@ -64,6 +102,12 @@ struct FeatureDetailView: View {
                 }
             }
 
+            if feature.status.isClosed, let path = model.worktreePath(detail) {
+                Section("Worktree") {
+                    WorktreeRow(model: model, detail: detail, path: path)
+                }
+            }
+
             Section("Runs") {
                 if detail.runs.isEmpty {
                     Text("Not executed yet.")
@@ -83,6 +127,24 @@ struct FeatureDetailView: View {
         .formStyle(.grouped)
         .navigationTitle(feature.title)
         .navigationSubtitle("#\(featureId) · \(detail.project.name)")
+        .task(id: PreviewKey(run: detail.runs.last?.id, hasPreview: hasPreview, isLive: isLive)) {
+            guard hasPreview else {
+                sessionOutput = nil
+                return
+            }
+            // Live: every 2 s. Ended: the dead pane doesn't change, so once.
+            repeat {
+                sessionOutput = await model.recentOutput(featureId: featureId, lines: SessionPreview.lines)
+                guard isLive else { return }
+                try? await Task.sleep(for: .seconds(2))
+            } while !Task.isCancelled
+        }
+    }
+
+    private struct PreviewKey: Equatable {
+        var run: Int64?
+        var hasPreview: Bool
+        var isLive: Bool
     }
 
     private var statusBinding: Binding<FeatureStatus> {
@@ -91,10 +153,73 @@ struct FeatureDetailView: View {
             set: { model.setStatus(featureId: featureId, to: $0) })
     }
 
+    private var effortBinding: Binding<ClaudeEffort?> {
+        Binding(
+            get: { feature.effort },
+            set: { model.updateFeature(id: featureId, FeatureChange(effort: $0, clearEffort: $0 == nil)) })
+    }
+
     private var priorityBinding: Binding<Int> {
         Binding(
             get: { feature.priority },
             set: { model.updateFeature(id: featureId, FeatureChange(priority: $0)) })
+    }
+}
+
+/// The last lines of a tmux session's screen, as text: wide lines scroll sideways rather than wrap.
+private struct SessionPreview: View {
+    static let lines = 16
+    let output: String
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            Text(output.isEmpty ? "(nothing on screen yet)" : output)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(output.isEmpty ? .secondary : .primary)
+                .textSelection(.enabled)
+                .fixedSize()
+                .padding(8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.contractBackground, in: .rect(cornerRadius: 8))
+        .accessibilityLabel("Session output")
+    }
+}
+
+/// Shown while the feature is stalled: in progress, but its session ended.
+private struct SessionEndedBanner: View {
+    let model: AppModel
+    let featureId: Int64
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(Theme.stalled)
+                .font(.title3)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Session ended")
+                    .font(.headline)
+                Text("This feature is still In Progress, but its session ended, so nothing is working on it.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button("Resume", systemImage: "arrow.clockwise") { model.resume(featureId: featureId) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!model.canResume(featureId))
+                        .help("Reopen the latest session with claude --resume")
+                    Button("Send Back to Ready", systemImage: "arrow.uturn.backward") {
+                        model.sendBackToReady(featureId: featureId)
+                    }
+                    .help("Move it back to Ready, to execute afresh later")
+                }
+                .padding(.top, 2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .background(Theme.stalledBackground, in: .rect(cornerRadius: 8))
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -121,6 +246,7 @@ private struct DetailHeader: View {
             HStack(spacing: 8) {
                 StatusPill(status: feature.status)
                 if isLive { TagBadge.live }
+                if model.isStalled(feature) { TagBadge.stalled }
                 if isQueued {
                     TagBadge.queued
                     Button("Remove from Queue") { model.removeFromQueue(featureId: id) }
@@ -232,6 +358,49 @@ private struct BranchAndPRRows: View {
     }
 }
 
+/// The feature's worktree folder, and Clean Up Worktree once the feature is done or dropped.
+private struct WorktreeRow: View {
+    let model: AppModel
+    let detail: FeatureDetail
+    let path: String
+
+    private var id: Int64 { detail.feature.key }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Label((path as NSString).lastPathComponent, systemImage: "arrow.triangle.branch")
+                    .font(.body.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(path)
+                Button("Reveal in Finder", systemImage: "arrow.right.circle") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Reveal in Finder")
+                Spacer()
+                let refusal = model.worktreeCleanupRefusal(id)
+                Button("Clean Up Worktree", systemImage: "trash") { model.cleanUpWorktree(featureId: id) }
+                    .disabled(refusal != nil)
+                    .help(refusal ?? "Remove this worktree with git worktree remove")
+            }
+            Text(hint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var hint: String {
+        let branch = detail.project.deleteMergedBranch
+            ? "Its branch is deleted too, if merged."
+            : "Its branch is kept."
+        return "Clean Up removes the folder unless it has uncommitted changes or an open session. \(branch)"
+    }
+}
+
 private struct DefinitionOfDoneBox: View {
     let markdown: String
 
@@ -279,6 +448,14 @@ private struct RunRow: View {
                 .buttonStyle(.borderless)
                 .help("Copy session id")
             }
+            let settings = [run.model, run.effort.map { "\($0.rawValue) effort" }].compactMap(\.self)
+            Label(
+                settings.isEmpty ? "Claude's defaults" : settings.joined(separator: " · "),
+                systemImage: "cpu"
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .help("The --model and --effort this session started with. Resume keeps them.")
             if let worktree = run.worktreeName {
                 Label(worktree, systemImage: "arrow.triangle.branch")
                     .font(.caption)

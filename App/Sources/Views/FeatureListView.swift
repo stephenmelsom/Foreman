@@ -19,6 +19,7 @@ struct FeatureListView: View {
                             projectName: showProject ? names[feature.projectId] : nil,
                             isLive: model.isLive(feature.key),
                             isQueued: model.isQueued(feature.key),
+                            isStalled: model.isStalled(feature),
                             hasActivity: model.hasRecentActivity(feature.key))
                     }
                 } header: {
@@ -34,6 +35,10 @@ struct FeatureListView: View {
                 .disabled(!model.canExecute(selection: ids))
                 if ids.count == 1, let id = ids.first {
                     Divider()
+                    if model.feature(id: id)?.status.isClosed == true, model.hasWorktree(id) {
+                        Button("Clean Up Worktree") { model.cleanUpWorktree(featureId: id) }
+                            .disabled(model.worktreeCleanupRefusal(id) != nil)
+                    }
                     Button("Drop") { model.drop(featureId: id) }
                 }
             }
@@ -101,6 +106,7 @@ struct FeatureRow: View {
     let projectName: String?
     let isLive: Bool
     let isQueued: Bool
+    let isStalled: Bool
     let hasActivity: Bool
 
     var body: some View {
@@ -130,6 +136,10 @@ struct FeatureRow: View {
             Spacer(minLength: 4)
             if isLive { TagBadge.live }
             if isQueued { TagBadge.queued }
+            if isStalled {
+                TagBadge.stalled
+                    .help("The session ended while the feature is in progress. Resume it, or send it back to Ready.")
+            }
             StatusPill(status: feature.status)
         }
         .padding(.vertical, 2)

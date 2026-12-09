@@ -70,13 +70,21 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var repoPath: String
     /// Execute passes `--worktree feat-<id>-<slug>` to claude.
     public var useWorktree: Bool
-    /// Extra arguments appended to every `claude` launch, as typed in a shell (e.g. `--model opus`).
+    /// Extra arguments for every `claude` launch, as typed in a shell (e.g. `--add-dir ../shared`).
     public var extraClaudeArgs: String
+    /// The project's default `--model` (an alias like `opus` or a full model id). Nil: the global default.
+    public var model: String?
+    /// The project's default `--effort`. Nil: the global default.
+    public var effort: ClaudeEffort?
     public var doneKind: DoneKind
     /// Markdown checklist quoted to every session as the definition of done.
     public var doneChecklist: String
     /// Most live sessions bulk Execute runs at once for this project.
     public var maxParallel: Int
+    /// When a feature reaches `done` because its PR merged, remove its worktree (if clean and no session is open).
+    public var cleanUpOnMerge: Bool
+    /// Cleaning up a feature's worktree also deletes its local branch, when that branch is merged.
+    public var deleteMergedBranch: Bool
     public var createdAt: Date
 
     public static let defaultDoneChecklist = """
@@ -92,9 +100,13 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         repoPath: String,
         useWorktree: Bool = true,
         extraClaudeArgs: String = "",
+        model: String? = nil,
+        effort: ClaudeEffort? = nil,
         doneKind: DoneKind = .pr,
         doneChecklist: String = Project.defaultDoneChecklist,
         maxParallel: Int = 4,
+        cleanUpOnMerge: Bool = false,
+        deleteMergedBranch: Bool = false,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -102,20 +114,26 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         self.repoPath = repoPath
         self.useWorktree = useWorktree
         self.extraClaudeArgs = extraClaudeArgs
+        self.model = model
+        self.effort = effort
         self.doneKind = doneKind
         self.doneChecklist = doneChecklist
         self.maxParallel = maxParallel
+        self.cleanUpOnMerge = cleanUpOnMerge
+        self.deleteMergedBranch = deleteMergedBranch
         self.createdAt = createdAt
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name
+        case id, name, model, effort
         case repoPath = "repo_path"
         case useWorktree = "use_worktree"
         case extraClaudeArgs = "extra_claude_args"
         case doneKind = "done_kind"
         case doneChecklist = "done_checklist"
         case maxParallel = "max_parallel"
+        case cleanUpOnMerge = "clean_up_on_merge"
+        case deleteMergedBranch = "delete_merged_branch"
         case createdAt = "created_at"
     }
 }
@@ -134,6 +152,10 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
     public var branch: String?
     public var prUrl: String?
     public var prState: PRState?
+    /// The `--model` for this feature's sessions, overriding the project's (and a bulk Execute's). Nil: no override.
+    public var model: String?
+    /// The `--effort` for this feature's sessions, overriding the project's (and a bulk Execute's). Nil: no override.
+    public var effort: ClaudeEffort?
     /// `user` or `claude` (or `claude:<session>`).
     public var createdBy: String
     public var createdAt: Date
@@ -150,6 +172,8 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         branch: String? = nil,
         prUrl: String? = nil,
         prState: PRState? = nil,
+        model: String? = nil,
+        effort: ClaudeEffort? = nil,
         createdBy: String = "user",
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -164,6 +188,8 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         self.branch = branch
         self.prUrl = prUrl
         self.prState = prState
+        self.model = model
+        self.effort = effort
         self.createdBy = createdBy
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -193,7 +219,7 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id
         case projectId = "project_id"
-        case title, body, acceptance, status, priority, branch
+        case title, body, acceptance, status, priority, branch, model, effort
         case prUrl = "pr_url"
         case prState = "pr_state"
         case createdBy = "created_by"
@@ -240,9 +266,17 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
     public var worktreeName: String?
     /// Directory the terminal started in.
     public var workingDirectory: String
-    /// Ghostty's stable terminal id, once the tab exists.
+    /// The launcher's terminal id, once the session exists: Ghostty's stable terminal id (a UUID), or the tmux
+    /// session name (`foreman-<feature id>`). The column keeps its original name.
     public var ghosttyTerminalId: String?
+    /// The `--model` the session was started with. Nil: none was passed (claude's own default).
+    public var model: String?
+    /// The `--effort` the session was started with. Nil: none was passed.
+    public var effort: ClaudeEffort?
     public var startedAt: Date
+    /// When the app first saw the run's terminal gone (`FeatureStore.endRun`). Nil while it is open, and for runs
+    /// whose terminal never opened or that were superseded before their end was seen.
+    public var endedAt: Date?
 
     public init(
         id: Int64? = nil,
@@ -251,7 +285,10 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
         worktreeName: String? = nil,
         workingDirectory: String,
         ghosttyTerminalId: String? = nil,
-        startedAt: Date = Date()
+        model: String? = nil,
+        effort: ClaudeEffort? = nil,
+        startedAt: Date = Date(),
+        endedAt: Date? = nil
     ) {
         self.id = id
         self.featureId = featureId
@@ -259,7 +296,10 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
         self.worktreeName = worktreeName
         self.workingDirectory = workingDirectory
         self.ghosttyTerminalId = ghosttyTerminalId
+        self.model = model
+        self.effort = effort
         self.startedAt = startedAt
+        self.endedAt = endedAt
     }
 
     enum CodingKeys: String, CodingKey {
@@ -268,8 +308,10 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
         case sessionId = "session_id"
         case worktreeName = "worktree_name"
         case workingDirectory = "working_directory"
+        case model, effort
         case ghosttyTerminalId = "ghostty_terminal_id"
         case startedAt = "started_at"
+        case endedAt = "ended_at"
     }
 }
 

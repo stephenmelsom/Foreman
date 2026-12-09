@@ -8,10 +8,39 @@ struct BulkExecuteSheet: View {
     let plan: BatchPlan
     @Environment(\.dismiss) private var dismiss
 
+    /// The batch's overrides: they apply to every feature that doesn't set its own.
+    @State private var batchModel = ""
+    @State private var batchEffort: ClaudeEffort?
+
+    private var batch: SessionSettings { SessionSettings(model: batchModel, effort: batchEffort) }
+
+    /// The model and effort the feature will run with, e.g. "opus · high".
+    private func settingsSummary(_ feature: Feature) -> String? {
+        let layers = model.settingLayers(feature: feature, projectId: feature.projectId, batch: batch)
+        let parts = [layers.model.resolved, layers.effort.resolved.map { "\($0.rawValue) effort" }].compactMap(\.self)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         let names = model.projectNames
         VStack(spacing: 0) {
             Form {
+                if !plan.isEmpty {
+                    Section {
+                        LabeledContent("Model") {
+                            ModelField(text: $batchModel, placeholder: "Each feature's own")
+                        }
+                        LabeledContent("Effort") {
+                            EffortPicker(effort: $batchEffort, placeholder: "Each feature's own")
+                        }
+                    } header: {
+                        Text("For This Batch")
+                    } footer: {
+                        Text("Applies to every feature here that doesn't set its own, queued ones included.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 if !plan.warnings.isEmpty {
                     Section {
                         ForEach(plan.warnings, id: \.self) { warning in
@@ -23,14 +52,16 @@ struct BulkExecuteSheet: View {
                 if !plan.toStart.isEmpty {
                     Section("Will Start (\(plan.toStart.count))") {
                         ForEach(plan.toStart, id: \.key) { feature in
-                            PlanRow(feature: feature, projectName: names[feature.projectId])
+                            PlanRow(feature: feature, projectName: names[feature.projectId],
+                                reason: settingsSummary(feature))
                         }
                     }
                 }
                 if !plan.toQueue.isEmpty {
                     Section {
                         ForEach(plan.toQueue, id: \.key) { feature in
-                            PlanRow(feature: feature, projectName: names[feature.projectId])
+                            PlanRow(feature: feature, projectName: names[feature.projectId],
+                                reason: settingsSummary(feature))
                         }
                     } header: {
                         Text("Will Queue (\(plan.toQueue.count))")
@@ -59,14 +90,14 @@ struct BulkExecuteSheet: View {
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button(startTitle) {
-                    model.start(plan)
+                    model.start(plan, settings: batch)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(plan.isEmpty)
             }
         }
-        .frame(width: 520, height: 480)
+        .frame(width: 520, height: 560)
     }
 
     private var startTitle: String {
