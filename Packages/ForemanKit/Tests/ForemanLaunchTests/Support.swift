@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import ForemanLaunch
 import ForemanStore
 
@@ -30,6 +31,27 @@ actor FakeLauncher: TerminalLauncher {
     var failure: LaunchError?
     /// Open this many tabs, then fail with `failure` (as `PartialLaunchFailure`).
     var failAfter: Int?
+    private var holdingOpens = false
+    private var openWaiters: [CheckedContinuation<Void, Never>] = []
+    private var holdingLiveIds = false
+    private var liveIdWaiters: [CheckedContinuation<Void, Never>] = []
+
+    /// `open` calls record themselves, then wait for `releaseOpens()` (a slow Ghostty).
+    func holdOpens() { holdingOpens = true }
+    func releaseOpens() {
+        holdingOpens = false
+        openWaiters.forEach { $0.resume() }
+        openWaiters = []
+    }
+
+    /// `liveTerminalIds` takes its answer straight away, then waits for `releaseLiveIds()` before returning it.
+    func holdLiveIds() { holdingLiveIds = true }
+    func releaseLiveIds() {
+        holdingLiveIds = false
+        liveIdWaiters.forEach { $0.resume() }
+        liveIdWaiters = []
+    }
+    private(set) var liveIdCalls = 0
 
     func setFailure(_ error: LaunchError?, after: Int? = nil) {
         failure = error
@@ -41,6 +63,7 @@ actor FakeLauncher: TerminalLauncher {
 
     func open(_ specs: [LaunchSpec], newWindow: Bool) async throws -> [LaunchedTerminal] {
         openCalls.append(OpenCall(specs: specs, newWindow: newWindow))
+        if holdingOpens { await withCheckedContinuation { openWaiters.append($0) } }
         if let failure, failAfter == nil { throw failure }
         var out: [LaunchedTerminal] = []
         for spec in specs {
@@ -60,22 +83,47 @@ actor FakeLauncher: TerminalLauncher {
         focused.append(terminalId)
     }
 
-    func liveTerminalIds() async throws -> Set<String> { live }
+    func liveTerminalIds() async throws -> Set<String> {
+        let answer = live
+        liveIdCalls += 1
+        if holdingLiveIds { await withCheckedContinuation { liveIdWaiters.append($0) } }
+        return answer
+    }
 }
 
 actor FakePRChecker: PRStatusChecker {
     var states: [String: PRState] = [:]
     private(set) var asked: [String] = []
+    /// Runs while `gh` "is working", before the answer comes back.
+    var whileAsking: (@Sendable (String) async throws -> Void)?
 
     func set(_ url: String, _ state: PRState) { states[url] = state }
+    func setWhileAsking(_ body: (@Sendable (String) async throws -> Void)?) { whileAsking = body }
 
     func state(of prUrl: String) async throws -> PRState {
         asked.append(prUrl)
+        try await whileAsking?(prUrl)
         guard let state = states[prUrl] else {
             throw PRCheckError.ghFailed(url: prUrl, status: 1, message: "no pull requests found")
         }
         return state
     }
+}
+
+/// The words zsh splits `line` into (no rc files, nothing run): proves what the typed command line means.
+func shellWords(_ line: String) throws -> [String] {
+    try zsh("for a in " + line + "; do printf '%s\\0' \"$a\"; done")
+        .split(separator: "\0", omittingEmptySubsequences: false).dropLast().map(String.init)
+}
+
+/// Polls `condition` (every 5 ms, up to 5 s).
+@MainActor
+func waitUntil(_ condition: @MainActor () async -> Bool) async throws {
+    for _ in 0..<1000 {
+        if await condition() { return }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    Issue.record("condition never became true")
 }
 
 /// Runs `script` with `/bin/zsh -f -c` (no rc files) and returns stdout: proves the shell parses our quoting.

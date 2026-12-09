@@ -8,11 +8,19 @@ public enum CoordinatorError: Error, Sendable, Equatable, LocalizedError {
     case noRun(featureId: Int64)
     /// The feature has no open terminal to focus.
     case notLive(featureId: Int64)
+    /// The feature already has a live session, or one is starting.
+    case alreadyRunning(featureId: Int64)
+    /// The feature is `done` or `dropped`: reopen it before executing it.
+    case closed(featureId: Int64, status: FeatureStatus)
 
     public var errorDescription: String? {
         switch self {
         case .noRun(let id): "Feature #\(id) has never been executed."
         case .notLive(let id): "Feature #\(id) has no open terminal."
+        case .alreadyRunning(let id):
+            "Feature #\(id) is already running in Ghostty (or starting). Use Focus to bring its terminal forward."
+        case .closed(let id, let status):
+            "Feature #\(id) is \(status.title.lowercased()). Move it back to Ready before executing it."
         }
     }
 }
@@ -40,6 +48,11 @@ public final class ExecutionCoordinator {
     public var lastError: String?
     /// Every feature's most recent run, as of the last `refreshLiveness()` (plus the ones started since).
     public private(set) var latestRuns: [Int64: Run] = [:]
+    /// Features whose Execute or Resume is in progress (run recorded, tab not open yet). They hold their project's
+    /// slots, can't be started again, and the queue doesn't drain while any exist. The UI may show "Starting…".
+    public private(set) var starting: Set<Int64> = []
+    /// Bumped whenever a launch opens terminals, so a liveness poll that began before can tell it is stale.
+    private var launchGeneration = 0
 
     public init(store: FeatureStore, launcher: any TerminalLauncher, prChecker: any PRStatusChecker) {
         self.store = store
@@ -56,14 +69,26 @@ public final class ExecutionCoordinator {
         return liveTerminalIds.contains(terminal)
     }
 
-    /// Live sessions per project that hold a slot: a live terminal whose feature isn't in `review`, `done` or `dropped`.
+    /// Whether the feature's Execute or Resume is in progress.
+    public func isStarting(featureId: Int64) -> Bool { starting.contains(featureId) }
+
+    /// Sessions per project that hold a slot: a live terminal whose feature isn't in `review`, `done` or `dropped`,
+    /// plus every feature that is starting.
     func liveCountByProject(features: [Int64: Feature]) -> [Int64: Int] {
         var counts: [Int64: Int] = [:]
-        for (featureId, _) in latestRuns where isLive(featureId: featureId) {
+        for (featureId, _) in latestRuns where isLive(featureId: featureId) && !starting.contains(featureId) {
             guard let feature = features[featureId], Self.holdsSlot(feature.status) else { continue }
             counts[feature.projectId, default: 0] += 1
         }
+        for featureId in starting {
+            guard let feature = features[featureId] else { continue }
+            counts[feature.projectId, default: 0] += 1
+        }
         return counts
+    }
+
+    private func allFeatures() throws -> [Int64: Feature] {
+        Dictionary(try store.features().map { ($0.id ?? 0, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
     static func holdsSlot(_ status: FeatureStatus) -> Bool {
@@ -74,9 +99,9 @@ public final class ExecutionCoordinator {
 
     /// Plans a bulk Execute of `featureIds` (see `BatchPlanner`). Ids with no feature are left out.
     public func plan(featureIds: [Int64]) throws -> BatchPlan {
-        let all = Dictionary(try store.features().map { ($0.id ?? 0, $0) }, uniquingKeysWith: { a, _ in a })
+        let all = try allFeatures()
         let projects = Dictionary(try store.projects().map { ($0.id ?? 0, $0) }, uniquingKeysWith: { a, _ in a })
-        let live = Set(latestRuns.keys.filter { isLive(featureId: $0) })
+        let live = Set(latestRuns.keys.filter { isLive(featureId: $0) }).union(starting)
         return BatchPlanner.plan(
             features: featureIds.compactMap { all[$0] },
             projects: projects,
@@ -86,38 +111,69 @@ public final class ExecutionCoordinator {
     }
 
     /// Starts `plan.toStart` (one new Ghostty window when there are two or more, else a tab) and queues `plan.toQueue`.
+    /// Features of `toStart` that are live, starting or closed by now are left out.
     public func execute(_ plan: BatchPlan) async throws {
         for feature in plan.toQueue {
-            if let id = feature.id, !queue.contains(id) { queue.append(id) }
+            if let id = feature.id, !queue.contains(id), !starting.contains(id), !isLive(featureId: id) {
+                queue.append(id)
+            }
         }
         guard !plan.toStart.isEmpty else { return }
         try await start(plan.toStart, newWindow: plan.toStart.count >= 2)
     }
 
-    /// Execute one feature now, ignoring the parallel cap.
+    /// Execute one feature now, ignoring the parallel cap. A queued feature leaves the queue.
+    ///
+    /// Throws `CoordinatorError.alreadyRunning` if it is live or starting (so a double click starts it once), and
+    /// `CoordinatorError.closed` if it is done or dropped.
     public func execute(featureId: Int64) async throws {
         guard let feature = try store.feature(id: featureId) else { throw StoreError.noSuchFeature(featureId) }
+        try checkCanStart(feature)
         removeFromQueue(featureId: featureId)
         try await start([feature], newWindow: false)
     }
 
+    private func checkCanStart(_ feature: Feature) throws {
+        let id = feature.id ?? 0
+        if starting.contains(id) || isLive(featureId: id) { throw CoordinatorError.alreadyRunning(featureId: id) }
+        if feature.status.isClosed { throw CoordinatorError.closed(featureId: id, status: feature.status) }
+    }
+
     /// Inserts a run per feature, marks idea/ready ones in progress, opens their tabs in one launcher call and stores
     /// the terminal ids. On failure, notes the failure on every feature whose tab didn't open and rethrows.
+    /// Features that are live, starting or closed (as stored now) are skipped. The rest are `starting` until the
+    /// launcher returns.
     private func start(_ features: [Feature], newWindow: Bool) async throws {
+        // The plan may be a moment old: use the stored status and title.
+        var fresh: [Feature] = []
+        for planned in features {
+            guard let id = planned.id, !starting.contains(id), !isLive(featureId: id),
+                let feature = try store.feature(id: id), !feature.status.isClosed
+            else { continue }
+            fresh.append(feature)
+        }
+        guard !fresh.isEmpty else { return }
+        // Claimed before the first suspension, so nothing else can start these meanwhile.
+        let ids = Set(fresh.compactMap(\.id))
+        starting.formUnion(ids)
+        defer { starting.subtract(ids) }
+
         var specs: [LaunchSpec] = []
         var runs: [Int64: Run] = [:]
-        for planned in features {
-            // The plan may be a moment old: use the stored status and title.
-            guard let id = planned.id, let feature = try store.feature(id: id) else { continue }
+        for feature in fresh {
+            let id = feature.id ?? 0
             guard let project = try store.project(id: feature.projectId) else {
                 throw StoreError.noSuchProject(feature.projectId)
             }
-            let spec = ClaudeCommand.start(feature: feature, project: project, sessionId: UUID(), databasePath: store.path)
+            // A re-executed feature keeps its first worktree, even if its title (and so its slug) changed since.
+            let worktree = project.useWorktree ? try previousWorktreeName(featureId: id) ?? feature.worktreeName : nil
+            let spec = ClaudeCommand.start(
+                feature: feature, project: project, sessionId: UUID(), databasePath: store.path, worktreeName: worktree)
             let run = try store.addRun(
                 Run(
                     featureId: id,
                     sessionId: spec.environment[ClaudeCommand.sessionIdKey] ?? "",
-                    worktreeName: project.useWorktree ? feature.worktreeName : nil,
+                    worktreeName: worktree,
                     workingDirectory: project.repoPath))
             if feature.status == .idea || feature.status == .ready {
                 try store.updateFeature(id: id, FeatureChange(status: .inProgress), author: Self.author)
@@ -127,6 +183,11 @@ public final class ExecutionCoordinator {
             latestRuns[id] = run
         }
         try await launch(specs, newWindow: newWindow, runs: runs, action: "Execute")
+    }
+
+    /// The worktree name of the feature's most recent run that had one.
+    private func previousWorktreeName(featureId: Int64) throws -> String? {
+        try store.runs(featureId: featureId).last { !($0.worktreeName ?? "").isEmpty }?.worktreeName
     }
 
     /// Opens `specs`, records the terminal ids on `runs`, notes failures.
@@ -143,6 +204,7 @@ public final class ExecutionCoordinator {
             failure = error
         }
         var opened: Set<Int64> = []
+        if !launched.isEmpty { launchGeneration += 1 }
         for terminal in launched {
             guard var run = runs[terminal.featureId], let runId = run.id else { continue }
             try store.setTerminalId(runId: runId, terminalId: terminal.terminalId)
@@ -162,10 +224,15 @@ public final class ExecutionCoordinator {
     }
 
     /// Reopens the feature's latest session (`claude --resume`) in a new tab, recorded as a new run with the same
-    /// session id.
+    /// session id. Throws `CoordinatorError.alreadyRunning` if the feature is live or starting.
     public func resume(featureId: Int64) async throws {
         guard let detail = try store.detail(featureId: featureId) else { throw StoreError.noSuchFeature(featureId) }
         guard let last = detail.runs.last else { throw CoordinatorError.noRun(featureId: featureId) }
+        if starting.contains(featureId) || isLive(featureId: featureId) {
+            throw CoordinatorError.alreadyRunning(featureId: featureId)
+        }
+        starting.insert(featureId)
+        defer { starting.remove(featureId) }
         let spec = ClaudeCommand.resume(run: last, feature: detail.feature, project: detail.project, databasePath: store.path)
         let run = try store.addRun(
             Run(featureId: featureId, sessionId: last.sessionId, worktreeName: last.worktreeName,
@@ -191,7 +258,11 @@ public final class ExecutionCoordinator {
     /// A slot frees when a session's terminal closes or its feature reaches `review`.
     public func refreshLiveness() async {
         do {
-            liveTerminalIds = try await launcher.liveTerminalIds()
+            let generation = launchGeneration
+            let ids = try await launcher.liveTerminalIds()
+            // A launch finished while Ghostty was answering: its new terminals may be missing from `ids`. Keep them
+            // (closed ones drop out at the next poll) rather than under-count the live sessions.
+            if generation == launchGeneration { liveTerminalIds = ids } else { liveTerminalIds.formUnion(ids) }
             latestRuns = try store.latestRuns()
         } catch {
             lastError = error.localizedDescription
@@ -200,24 +271,29 @@ public final class ExecutionCoordinator {
         await drainQueue()
     }
 
-    /// Starts queued features, in order, while their project has a free slot. Drops closed or deleted ones.
+    /// Starts queued features, in order, while their project has a free slot. Does nothing while any launch is in
+    /// progress. Each one is re-read just before it starts: one that left the queue meanwhile is skipped, and one
+    /// that is gone, closed, in review, live or starting is dropped from the queue.
     private func drainQueue() async {
-        guard !queue.isEmpty else { return }
+        guard !queue.isEmpty, starting.isEmpty else { return }
         do {
-            let all = Dictionary(try store.features().map { ($0.id ?? 0, $0) }, uniquingKeysWith: { a, _ in a })
             let projects = Dictionary(try store.projects().map { ($0.id ?? 0, $0) }, uniquingKeysWith: { a, _ in a })
-            var live = liveCountByProject(features: all)
             for featureId in queue {
-                guard let feature = all[featureId], !feature.status.isClosed else {
+                // Another Execute may have started while the previous one launched.
+                guard starting.isEmpty else { return }
+                guard queue.contains(featureId) else { continue }
+                guard let feature = try store.feature(id: featureId), !feature.status.isClosed,
+                    feature.status != .review, !isLive(featureId: featureId)
+                else {
                     removeFromQueue(featureId: featureId)
                     continue
                 }
-                guard feature.status != .review else { continue }
                 let cap = max(1, projects[feature.projectId]?.maxParallel ?? 1)
-                guard live[feature.projectId, default: 0] < cap else { continue }
+                guard liveCountByProject(features: try allFeatures())[feature.projectId, default: 0] < cap else {
+                    continue
+                }
                 // Leave the queue before starting, so a failed launch isn't retried (and noted) every refresh.
                 removeFromQueue(featureId: featureId)
-                live[feature.projectId, default: 0] += 1
                 try await start([feature], newWindow: false)
             }
         } catch {
@@ -226,6 +302,9 @@ public final class ExecutionCoordinator {
     }
 
     /// For features in `review` with a `prUrl`: records `prState`, moves merged ones to `done`, notes closed ones.
+    ///
+    /// `gh` is slow, so every write is guarded: it only happens if the feature is still in review with the PR URL that
+    /// was checked. A feature that changed meanwhile is skipped silently.
     public func refreshPRStates() async {
         let reviewing: [Feature]
         do {
@@ -235,8 +314,10 @@ public final class ExecutionCoordinator {
             return
         }
         for feature in reviewing {
-            guard let id = feature.id, let url = feature.prUrl?.trimmingCharacters(in: .whitespaces), !url.isEmpty
-            else { continue }
+            guard let id = feature.id, let checked = feature.prUrl else { continue }
+            let url = checked.trimmingCharacters(in: .whitespaces)
+            guard !url.isEmpty else { continue }
+            let unchanged: @Sendable (Feature) -> Bool = { $0.status == .review && $0.prUrl == checked }
             do {
                 let state = try await prChecker.state(of: url)
                 guard state != feature.prState else { continue }
@@ -245,38 +326,44 @@ public final class ExecutionCoordinator {
                     do {
                         try store.updateFeature(
                             id: id, FeatureChange(status: .done, prState: .merged, statusNote: "pull request merged"),
-                            author: Self.author)
+                            author: Self.author, onlyIf: unchanged)
                     } catch let violation as DoneContractViolation {
                         // The project's contract wants more than a PR (e.g. a branch): record the state only.
-                        try store.updateFeature(id: id, FeatureChange(prState: .merged), author: Self.author)
+                        try store.updateFeature(id: id, FeatureChange(prState: .merged), author: Self.author, onlyIf: unchanged)
                         lastError = "#\(id) was merged but can't move to Done: \(violation.localizedDescription)"
                     }
                 case .closed:
-                    try store.updateFeature(id: id, FeatureChange(prState: .closed), author: Self.author)
+                    try store.updateFeature(id: id, FeatureChange(prState: .closed), author: Self.author, onlyIf: unchanged)
                     try store.addNote(
                         featureId: id, author: Self.author, kind: .note,
                         body: "The pull request was closed without merging: \(url)")
                 case .open:
-                    try store.updateFeature(id: id, FeatureChange(prState: .open), author: Self.author)
+                    try store.updateFeature(id: id, FeatureChange(prState: .open), author: Self.author, onlyIf: unchanged)
                 }
+            } catch StoreError.precondition {
+                // Changed since it was read (moved out of review, or a new PR URL): the next refresh sees the new state.
+                continue
             } catch {
                 lastError = "#\(id): \(error.localizedDescription)"
             }
         }
     }
 
-    /// Calls `refreshLiveness` every `liveness` and `refreshPRStates` every `prs`, until the task is cancelled.
+    /// Runs `refreshLiveness` every `liveness` and `refreshPRStates` every `prs`, until the task is cancelled.
+    /// The two loops are independent child tasks, so a slow `gh` never delays liveness or the queue.
     public func runBackgroundRefresh(liveness: Duration = .seconds(3), prs: Duration = .seconds(300)) async {
-        let clock = ContinuousClock()
-        var nextPRCheck = clock.now
+        await withDiscardingTaskGroup { group in
+            group.addTask { await self.repeatEvery(liveness) { await $0.refreshLiveness() } }
+            group.addTask { await self.repeatEvery(prs) { await $0.refreshPRStates() } }
+        }
+    }
+
+    /// Runs `body`, then sleeps `interval`, until the task is cancelled.
+    private func repeatEvery(_ interval: Duration, _ body: (ExecutionCoordinator) async -> Void) async {
         while !Task.isCancelled {
-            await refreshLiveness()
-            if clock.now >= nextPRCheck {
-                await refreshPRStates()
-                nextPRCheck = clock.now.advanced(by: prs)
-            }
+            await body(self)
             do {
-                try await Task.sleep(for: liveness)
+                try await Task.sleep(for: interval)
             } catch {
                 return
             }

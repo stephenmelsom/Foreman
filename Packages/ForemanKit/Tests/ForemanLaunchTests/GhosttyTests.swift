@@ -17,14 +17,26 @@ import ForemanStore
         #expect(GhosttyScript.literal("é 🚀\n") == "\"é 🚀\n\"")
     }
 
-    /// Compiles and runs `return <literal>` with NSAppleScript (no Ghostty involved) to prove the escaping round-trips.
+    /// A `"` or `\\` followed by a combining mark or variation selector is one `Character` that isn't equal to `"`,
+    /// but AppleScript reads the scalars: they must still be escaped.
+    @Test func literalEscapesPerScalarNotPerCharacter() {
+        let quoteAcute = "a\"\u{301}b"
+        #expect(quoteAcute.count == 3)  // `"` + U+0301 is one Character
+        #expect(GhosttyScript.literal(quoteAcute) == "\"a\\\"\u{301}b\"")
+        let slashVS16 = "a\\\u{FE0F}b"
+        #expect(slashVS16.count == 3)
+        #expect(GhosttyScript.literal(slashVS16) == "\"a\\\\\u{FE0F}b\"")
+    }
+
+    /// Compiles and runs `return <literal>` with osascript (no Ghostty involved) to prove the escaping round-trips.
     @Test(arguments: [
         "plain", "say \"hi\"", "back\\slash", "\\\"", "trailing\\", "line one\nline two", "tab\there", "naïve 🚀 日本語",
-        "'single' $dollar `tick`", "",
+        "'single' $dollar `tick`", "", "\"\u{301} quote with a combining acute", "\\\u{FE0F} backslash with VS16",
+        "end on a quote + mark \"\u{301}",
     ])
     func literalRoundTripsThroughAppleScript(value: String) async throws {
-        let result = try await AppleScriptExecutor.shared.run("return " + GhosttyScript.literal(value))
-        #expect(result == value)
+        let result = try await OSAScriptRunner().run("return " + GhosttyScript.literal(value))
+        #expect(result.unicodeScalars.elementsEqual(value.unicodeScalars), "\(result.unicodeScalars.map { String($0.value, radix: 16) })")
     }
 
     @Test func environmentListIsSortedKeyValueLiterals() {
@@ -41,7 +53,6 @@ import ForemanStore
                     set cfg to new surface configuration
                     set initial working directory of cfg to "/Users/me/My Repo"
                     set initial input of cfg to "claude -n 'foreman #12 Say \\"hi\\"' 'C:\\\\path'" & linefeed
-                    set environment variables of cfg to {"FOREMAN_DB=/db", "FOREMAN_FEATURE_ID=12", "FOREMAN_SESSION_ID=s"}
                     if (count of windows) is 0 then
                         set w to new window with configuration cfg
                         set t to selected tab of w
@@ -54,6 +65,10 @@ import ForemanStore
                 end tell
                 """)
         #expect(!script.contains("command of cfg"))
+        // The FOREMAN_* variables are on the command line (`env …`), never on the surface: they'd outlive claude.
+        for target in [GhosttyScript.Target.frontWindow, .newWindow, .window(id: "w")] {
+            #expect(!GhosttyScript.open(spec, target: target).contains("environment variables"))
+        }
     }
 
     @Test func openInNewWindowAndInAGivenWindow() {
@@ -198,5 +213,108 @@ final class ScriptLog: @unchecked Sendable {
         #expect(output.status == 3)
         #expect(output.stdout.hasSuffix("out-marker"))
         #expect(output.stderr.contains("err-marker"))
+    }
+
+    /// A hung `gh` is stopped instead of stalling the PR refresh.
+    @Test func stopsAfterTheTimeout() async throws {
+        #expect(GitHubCLIStatusChecker.defaultTimeout == .seconds(20))
+        let clock = ContinuousClock()
+        let start = clock.now
+        await #expect(throws: ProcessTimedOut.self) {
+            try await GitHubCLIStatusChecker.loginShell("sleep 30", timeout: .milliseconds(500))
+        }
+        #expect(clock.now - start < .seconds(10))
+    }
+}
+
+@Suite struct ProcessRunnerTests {
+    @Test func collectsOutputAndStatus() async throws {
+        let output = try await ProcessRunner.run(
+            executable: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", "printf out; printf err >&2; exit 4"],
+            timeout: .seconds(10))
+        #expect(output == ProcessOutput(status: 4, stdout: "out", stderr: "err"))
+    }
+
+    @Test func timeoutTerminatesTheProcess() async throws {
+        let clock = ContinuousClock()
+        let start = clock.now
+        await #expect(throws: ProcessTimedOut.self) {
+            try await ProcessRunner.run(
+                executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"], timeout: .milliseconds(200))
+        }
+        #expect(clock.now - start < .seconds(5))
+    }
+
+    @Test func cancellingTheTaskStopsTheProcess() async throws {
+        let task = Task {
+            try await ProcessRunner.run(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"], timeout: nil)
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        task.cancel()
+        await #expect(throws: CancellationError.self) { try await task.value }
+    }
+}
+
+/// osascript itself, with scripts that never talk to Ghostty.
+@Suite struct OSAScriptRunnerTests {
+    @Test func parsesErrorNumbersFromStderr() {
+        #expect(OSAScriptRunner.parseError("0:5: execution error: Ghostty got an error: Not authorized to send Apple events to Ghostty. (-1743)\n")
+                == ("Ghostty got an error: Not authorized to send Apple events to Ghostty.", -1743))
+        #expect(OSAScriptRunner.parseError("8:8: syntax error: Expected string but found end of script. (-2741)")
+                == ("Expected string but found end of script.", -2741))
+        #expect(OSAScriptRunner.parseError("6:17: execution error: gone (no such thing) (-1728)") == ("gone (no such thing)", -1728))
+        #expect(OSAScriptRunner.parseError("something odd\n") == ("something odd", 0))
+        #expect(OSAScriptRunner.parseError("") == ("Unknown AppleScript error.", 0))
+    }
+
+    @Test func returnsTheResultAndMapsErrors() async throws {
+        let runner = OSAScriptRunner()
+        #expect(try await runner.run("return \"a\" & linefeed & \"b\"") == "a\nb")
+        await #expect(throws: LaunchError.notAuthorized) { try await runner.run("error \"denied\" number -1743") }
+        await #expect(throws: LaunchError.script(message: "No Ghostty terminal has id X.", code: -1728)) {
+            try await runner.run("error \"No Ghostty terminal has id X.\" number -1728")
+        }
+        await #expect(throws: LaunchError.script(message: "Expected string but found end of script.", code: -2741)) {
+            try await runner.run("return \"unterminated")
+        }
+    }
+
+    @Test func timesOut() async throws {
+        let clock = ContinuousClock()
+        let start = clock.now
+        await #expect(throws: LaunchError.script(message: "timed out", code: -1712)) {
+            try await OSAScriptRunner(timeout: .milliseconds(300)).run("delay 30")
+        }
+        #expect(clock.now - start < .seconds(5))
+        #expect(OSAScriptRunner().timeout == .seconds(30))
+    }
+
+    /// The main actor keeps running while a script does.
+    @MainActor @Test func doesNotBlockTheMainActor() async throws {
+        let script = Task { try await OSAScriptRunner().run("delay 0.5\nreturn \"done\"") }
+        var ticks = 0
+        let clock = ContinuousClock()
+        let start = clock.now
+        while clock.now - start < .milliseconds(300) {
+            try await Task.sleep(for: .milliseconds(10))
+            ticks += 1
+        }
+        #expect(ticks > 5)
+        #expect(try await script.value == "done")
+    }
+}
+
+extension ProcessRunnerTests {
+    /// Stdin reaches the process byte for byte (arguments would be decomposed to NFD by `Process`).
+    @Test func stdinIsPassedUnchanged() async throws {
+        let text = "na\u{EF}ve \"\u{301} 🚀\n"
+        let output = try await ProcessRunner.run(
+            executable: URL(fileURLWithPath: "/bin/cat"), arguments: [], stdin: Data(text.utf8), timeout: .seconds(10))
+        #expect(Array(output.stdout.utf8) == Array(text.utf8))
+        // A process that never reads its stdin doesn't hurt us.
+        let ignored = try await ProcessRunner.run(
+            executable: URL(fileURLWithPath: "/usr/bin/true"), arguments: [], stdin: Data(count: 1 << 20),
+            timeout: .seconds(10))
+        #expect(ignored.status == 0)
     }
 }
