@@ -9,7 +9,8 @@ Claude Code sessions read and write the same database through the `foreman` plug
 ## Layout
 - `Packages/ForemanKit`: the headless engine. Run `swift test` here.
   - `ForemanStore`: the GRDB models (`Project`, `Feature`, `Note`, `Run`), migrations, `FeatureStore`,
-    `DoneContract` and `ChangeWatcher`. Database: `DatabaseLocation.path()`, which is `$FOREMAN_DB` or
+    `DoneContract` and `ChangeWatcher`. `SessionSettings` + `SettingLayers` hold the per-session settings (model,
+    effort) and their layering, feature > batch > project > global. Add new per-session settings there. Database: `DatabaseLocation.path()`, which is `$FOREMAN_DB` or
     `~/Library/Application Support/Foreman/foreman.db`.
   - `ForemanLaunch`:
     - `ClaudeCommand` builds the claude command lines.

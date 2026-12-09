@@ -106,6 +106,7 @@ final class AppModel {
         coordinator = ExecutionCoordinator(store: store, launcher: launcher, prChecker: prChecker)
         // Fakes never run claude, so Claude Code's workspace trust doesn't apply.
         if configuration.useFakes { coordinator.trustCheck = { _ in true } }
+        if configuration.readsUserDefaults { coordinator.globalSettings = { AppSettings.globalSettings() } }
         watcher = configuration.watchChanges ? try? ChangeWatcher(store: store) : nil
         if configuration.simulateLiveness { simulatedLiveIds = [] }
         reload()
@@ -350,12 +351,13 @@ final class AppModel {
 
     @discardableResult
     func createFeature(
-        projectId: Int64, title: String, body: String, acceptance: String, priority: Int, status: FeatureStatus
+        projectId: Int64, title: String, body: String, acceptance: String, priority: Int, status: FeatureStatus,
+        settings: SessionSettings = .none
     ) -> Feature? {
         let created = attempt {
             try store.createFeature(
                 projectId: projectId, title: title, body: body, acceptance: acceptance, status: status,
-                priority: priority, createdBy: Author.user)
+                priority: priority, model: settings.model, effort: settings.effort, createdBy: Author.user)
         }
         reload()
         guard let created, let id = created.id else { return nil }
@@ -454,8 +456,22 @@ final class AppModel {
         requestExecute(featureIds: ids)
     }
 
-    func start(_ plan: BatchPlan) {
-        run { try await $0.execute(plan) }
+    /// Starts a bulk Execute. `settings` override those of every feature that doesn't set them itself.
+    func start(_ plan: BatchPlan, settings: SessionSettings = .none) {
+        run { try await $0.execute(plan, settings: settings) }
+    }
+
+    /// A feature's settings at every level, for showing what applies and where it comes from.
+    func settingLayers(feature: Feature?, projectId: Int64?, batch: SessionSettings = .none)
+        -> (model: SettingLayers<String>, effort: SettingLayers<ClaudeEffort>)
+    {
+        let own = feature?.sessionSettings ?? .none
+        let defaults = projectId.flatMap { self.project(id: $0) }?.sessionSettings ?? .none
+        let global = configuration.readsUserDefaults ? AppSettings.globalSettings() : .none
+        return (
+            SettingLayers(feature: own.model, batch: batch.model, project: defaults.model, global: global.model),
+            SettingLayers(feature: own.effort, batch: batch.effort, project: defaults.effort, global: global.effort)
+        )
     }
 
     func resume(featureId: Int64) {

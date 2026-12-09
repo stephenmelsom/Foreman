@@ -154,7 +154,8 @@ public final class ForemanSession: Sendable {
         let feature = try store.createFeature(
             projectId: project.id!, title: title, body: try args.string("body") ?? "",
             acceptance: try args.string("acceptance") ?? "", status: status,
-            priority: Int(try args.int("priority") ?? 0), createdBy: "claude")
+            priority: Int(try args.int("priority") ?? 0), model: try args.string("model"),
+            effort: try args.effort("effort") ?? nil, createdBy: "claude")
         return "Created feature #\(feature.id ?? 0) in \(project.name):\n" + (try JSONOutput.pretty(feature))
     }
 
@@ -163,7 +164,11 @@ public final class ForemanSession: Sendable {
         var change = FeatureChange(
             title: try args.string("title"), body: try args.string("body"), acceptance: try args.string("acceptance"),
             status: try args.status("status"), priority: try args.int("priority").map { Int($0) },
-            branch: try args.string("branch"), prUrl: try args.string("pr_url"))
+            branch: try args.string("branch"), prUrl: try args.string("pr_url"), model: try args.string("model"))
+        if let effort = try args.effort("effort") {
+            change.effort = effort
+            change.clearEffort = effort == nil
+        }
         if let title = change.title, title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw ToolError("`title` must not be empty.")
         }
@@ -171,7 +176,7 @@ public final class ForemanSession: Sendable {
         change.statusNote = note
         guard change != FeatureChange(statusNote: note) || !(note ?? "").isEmpty else {
             throw ToolError(
-                "Nothing to update: pass at least one of status, title, body, acceptance, priority, branch, pr_url or note.")
+                "Nothing to update: pass at least one of status, title, body, acceptance, priority, branch, pr_url, model, effort or note.")
         }
         guard let before = try store.feature(id: id) else { throw StoreError.noSuchFeature(id) }
         // With no status change the store keeps `statusNote` as a plain note.
@@ -239,6 +244,14 @@ public final class ForemanSession: Sendable {
             project.useWorktree = useWorktree
             changed.append("use_worktree")
         }
+        if let model = try args.string("model") {
+            project.model = ClaudeModel.normalise(model)
+            changed.append("model")
+        }
+        if let effort = try args.effort("effort") {
+            project.effort = effort
+            changed.append("effort")
+        }
         if let extra = try args.string("extra_claude_args") {
             project.extraClaudeArgs = extra.trimmingCharacters(in: .whitespacesAndNewlines)
             changed.append("extra_claude_args")
@@ -263,10 +276,17 @@ public final class ForemanSession: Sendable {
         }
         guard !changed.isEmpty else {
             throw ToolError(
-                "Nothing to update: pass at least one of name, use_worktree, extra_claude_args, done_kind, done_checklist or max_parallel.")
+                "Nothing to update: pass at least one of name, use_worktree, model, effort, extra_claude_args, done_kind, done_checklist or max_parallel.")
         }
         try store.updateProject(project)
-        return "Updated project \"\(project.name)\" (\(changed.joined(separator: ", "))):\n" + (try JSONOutput.pretty(project))
+        var summary = "Updated project \"\(project.name)\" (\(changed.joined(separator: ", ")))"
+        let shadowed = ClaudeOptions.settingOptions.filter { ClaudeOptions.contains($0, in: project.extraClaudeArgs) }
+        if !shadowed.isEmpty {
+            let list = shadowed.joined(separator: " and ")
+            summary += ". Note: extra_claude_args has \(list); Execute drops it whenever the matching setting is set "
+                + "(feature, batch, project or global), so prefer `model`/`effort`"
+        }
+        return summary + ":\n" + (try JSONOutput.pretty(project))
     }
 
     /// The project named by `project`, or the current directory's.
@@ -351,8 +371,10 @@ struct FeatureDetailOutput: Encodable {
         let name: String
         let repoPath: String
         let doneKind: String
+        let model: String?
+        let effort: ClaudeEffort?
         enum CodingKeys: String, CodingKey {
-            case id, name
+            case id, name, model, effort
             case repoPath = "repo_path"
             case doneKind = "done_kind"
         }
@@ -368,7 +390,8 @@ struct FeatureDetailOutput: Encodable {
         feature = detail.feature
         project = ProjectInfo(
             id: detail.project.id ?? 0, name: detail.project.name, repoPath: detail.project.repoPath,
-            doneKind: detail.project.doneKind.rawValue)
+            doneKind: detail.project.doneKind.rawValue, model: detail.project.model,
+            effort: detail.project.effort)
         doneContract = detail.contract.markdown
         notes = detail.notes
         runs = detail.runs

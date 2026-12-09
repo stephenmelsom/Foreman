@@ -21,12 +21,15 @@ struct AppConfiguration: Sendable {
     var seedDemo = false
     var initialSelection: Set<Int64> = []
     var initialSheet: String?
+    /// Execute reads the global default model from `UserDefaults.standard` (`AppSettings`).
+    var readsUserDefaults = true
 
     static let live = AppConfiguration()
 
-    /// For tests: no background work at all, liveness supplied by the test.
+    /// For tests: no background work at all, liveness supplied by the test, and none of the user's settings.
     static let testing = AppConfiguration(
-        useFakes: true, backgroundRefresh: false, watchChanges: false, simulateLiveness: false, seedDemo: false)
+        useFakes: true, backgroundRefresh: false, watchChanges: false, simulateLiveness: false, seedDemo: false,
+        readsUserDefaults: false)
 
     static func fromProcess(
         arguments: UserDefaults = .standard,

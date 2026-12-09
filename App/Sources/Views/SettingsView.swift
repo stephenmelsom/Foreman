@@ -1,13 +1,37 @@
 import AppKit
+import ForemanStore
 import SwiftUI
 
-/// The Settings window: where the database lives.
+/// The Settings window: the default model and where the database lives.
 struct SettingsView: View {
     let databasePath: String
     let configuration: AppConfiguration?
 
+    @AppStorage(AppSettings.defaultModelKey) private var defaultModel = ""
+    @AppStorage(AppSettings.defaultEffortKey) private var defaultEffort = ""
+
+    private var effortBinding: Binding<ClaudeEffort?> {
+        Binding(
+            get: { (try? ClaudeEffort.parse(defaultEffort)) ?? nil },
+            set: { defaultEffort = $0?.rawValue ?? "" })
+    }
+
     var body: some View {
         Form {
+            Section {
+                LabeledContent("Default model") {
+                    ModelField(text: $defaultModel, placeholder: "Claude's default")
+                        .frame(maxWidth: 260)
+                }
+                LabeledContent("Default effort") {
+                    EffortPicker(effort: effortBinding, placeholder: "Claude's default")
+                }
+            } footer: {
+                Text("The --model and --effort of every session Execute starts, unless its project, batch or feature sets them. Blank: claude's own default.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             LabeledContent("Database") {
                 VStack(alignment: .trailing, spacing: 6) {
                     Text(databasePath)

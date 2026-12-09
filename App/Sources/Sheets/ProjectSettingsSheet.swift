@@ -38,11 +38,27 @@ struct ProjectSettingsSheet: View {
 
                 Section("Sessions") {
                     Toggle("Run each feature in its own worktree", isOn: $project.useWorktree)
+                    let global = model.settingLayers(feature: nil, projectId: nil)
+                    LabeledContent("Model") {
+                        ModelField(
+                            text: modelBinding,
+                            placeholder: inheritedPrompt(global.model, below: .project) { $0 })
+                    }
+                    LabeledContent("Effort") {
+                        EffortPicker(
+                            effort: $project.effort,
+                            placeholder: inheritedPrompt(global.effort, below: .project, describe: \.rawValue))
+                    }
                     LabeledContent("Extra claude arguments") {
-                        TextField("Extra claude arguments", text: $project.extraClaudeArgs, prompt: Text("--model opus"))
-                            .labelsHidden()
-                            .font(.body.monospaced())
-                            .multilineTextAlignment(.trailing)
+                        TextField(
+                            "Extra claude arguments", text: $project.extraClaudeArgs, prompt: Text("--add-dir ../shared")
+                        )
+                        .labelsHidden()
+                        .font(.body.monospaced())
+                        .multilineTextAlignment(.trailing)
+                    }
+                    if !shadowedOptions.isEmpty {
+                        extraArgsWarning
                     }
                     Stepper(value: $project.maxParallel, in: 1...16) {
                         LabeledContent("Max parallel sessions", value: "\(project.maxParallel)")
@@ -84,7 +100,50 @@ struct ProjectSettingsSheet: View {
                 .disabled(project.name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
-        .frame(width: 540, height: 640)
+        .frame(width: 540, height: 700)
+    }
+
+    /// The project's model as text: empty when unset.
+    private var modelBinding: Binding<String> {
+        Binding(get: { project.model ?? "" }, set: { project.model = $0 })
+    }
+
+    /// `--model` / `--effort` typed into the extra args.
+    private var shadowedOptions: [String] {
+        ClaudeOptions.settingOptions.filter { ClaudeOptions.contains($0, in: project.extraClaudeArgs) }
+    }
+
+    /// The extra args' `--model` / `--effort` are dropped whenever the matching setting is set anywhere, so offer to
+    /// move them into the settings.
+    private var extraArgsWarning: some View {
+        let list = shadowedOptions.joined(separator: " and ")
+        return HStack(alignment: .firstTextBaseline) {
+            Label(
+                "The extra arguments' \(list) is dropped whenever the matching setting is set (here, on the feature, for a batch or in Settings).",
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .font(.caption)
+            .foregroundStyle(Theme.warning)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Move to Settings") { moveOptionsToSettings() }
+                .controlSize(.small)
+                .help("Move \(list) from the extra arguments into the Model and Effort settings")
+        }
+    }
+
+    /// Moves a `--model` and a valid `--effort` out of the extra args into the fields.
+    private func moveOptionsToSettings() {
+        let model = ClaudeOptions.extract("--model", fromExtraArgs: project.extraClaudeArgs)
+        if model.value != nil {
+            project.model = model.value
+            project.extraClaudeArgs = model.remaining
+        }
+        let effort = ClaudeOptions.extract("--effort", fromExtraArgs: project.extraClaudeArgs)
+        if let level = (try? ClaudeEffort.parse(effort.value)) ?? nil {
+            project.effort = level
+            project.extraClaudeArgs = effort.remaining
+        }
     }
 
     private var footer: String {

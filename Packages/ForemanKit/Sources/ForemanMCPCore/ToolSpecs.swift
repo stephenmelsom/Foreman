@@ -43,6 +43,15 @@ private let projectProp: JSONValue = [
     "description": "Project id or name. Defaults to the project whose repo contains the current directory (worktrees count).",
 ]
 
+private let modelAliases = ClaudeModel.aliases.map { "`\($0)`" }.joined(separator: ", ")
+
+private let efforts = ClaudeEffort.allCases.map(\.rawValue)
+
+/// An effort argument; `clearable` adds "" (clear the setting).
+private func effortProp(_ description: String, clearable: Bool) -> JSONValue {
+    enumProp(clearable ? efforts + [""] : efforts, description)
+}
+
 extension ForemanSession {
     public static let toolSpecs: [ToolSpec] = [
         ToolSpec(
@@ -69,8 +78,9 @@ extension ForemanSession {
         ToolSpec(
             name: "get_feature",
             description: """
-                Everything about one feature: its spec (body), acceptance criteria, status, branch and PR, the \
-                project's name and repo, the notes, the runs, and the definition of done as markdown.
+                Everything about one feature: its spec (body), acceptance criteria, status, branch and PR, model and \
+                effort overrides, the project's name, repo, model and effort, the notes, the runs (with the model and \
+                effort each ran with), and the definition of done as markdown.
                 """,
             properties: ["id": idProp]),
         ToolSpec(
@@ -86,6 +96,12 @@ extension ForemanSession {
                 "priority": prop("integer", "Higher is more important. 0 (the default) is normal."),
                 "status": enumProp(["idea", "ready"], "idea (default) or ready."),
                 "project": projectProp,
+                "model": prop(
+                    "string",
+                    "Claude model for this feature's sessions (\(modelAliases) or a full model id), overriding the project's. Omit to use the project's."),
+                "effort": effortProp(
+                    "Reasoning effort (`claude --effort`) for this feature's sessions, overriding the project's. Omit to use the project's.",
+                    clearable: false),
             ],
             required: ["title"]),
         ToolSpec(
@@ -104,6 +120,12 @@ extension ForemanSession {
                 "priority": prop("integer", "New priority."),
                 "branch": prop("string", "The git branch the work is on."),
                 "pr_url": prop("string", "The pull request URL."),
+                "model": prop(
+                    "string",
+                    "Claude model for this feature's future sessions (\(modelAliases) or a full model id). Empty clears it, back to the project's."),
+                "effort": effortProp(
+                    "Reasoning effort for this feature's future sessions. Empty clears it, back to the project's.",
+                    clearable: true),
                 "note": prop(
                     "string",
                     "Why: appended to the status-change note. Without a status change it is added as a plain note."),
@@ -131,7 +153,7 @@ extension ForemanSession {
         ToolSpec(
             name: "get_project",
             description:
-                "A project's settings: repo path, worktree use, extra claude args, definition of done (done_kind + done_checklist) and parallel cap.",
+                "A project's settings: repo path, worktree use, model and effort, extra claude args, definition of done (done_kind + done_checklist) and parallel cap.",
             properties: [
                 "project": prop("string", "Project id or name. Defaults to the current repo's project.")
             ]),
@@ -147,8 +169,15 @@ extension ForemanSession {
                 "name": prop("string", "Display name."),
                 "use_worktree": prop(
                     "boolean", "Execute passes `--worktree feat-<id>-<slug>` to claude, so each feature gets its own worktree."),
+                "model": prop(
+                    "string",
+                    "Default Claude model for the project's sessions (\(modelAliases) or a full model id). Features can override it. Empty clears it, back to the app's global default."),
+                "effort": effortProp(
+                    "Default reasoning effort (`claude --effort`) for the project's sessions. Features can override it. Empty clears it, back to the app's global default.",
+                    clearable: true),
                 "extra_claude_args": prop(
-                    "string", "Extra arguments for every claude launch, as typed in a shell (e.g. `--model opus`). Empty clears them."),
+                    "string",
+                    "Extra arguments for every claude launch, as typed in a shell (e.g. `--add-dir ../shared`). Set the model and effort with `model` and `effort`, not here. Empty clears them."),
                 "done_kind": enumProp(
                     DoneKind.allCases.map(\.rawValue),
                     "pr: review needs an http(s) pr_url and done needs the PR merged. commit: review needs a branch. manual: no checks."),
