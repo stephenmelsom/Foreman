@@ -58,6 +58,10 @@ final class AppModel {
     let coordinator: ExecutionCoordinator
     let configuration: AppConfiguration
     @ObservationIgnored private let watcher: ChangeWatcher?
+    /// Nil when notifications are off (`AppConfiguration.postNotifications`) and no notifier was passed.
+    @ObservationIgnored let notifications: NotificationController?
+    /// Brings the main window forward (set by the window, which has the `openWindow` action).
+    @ObservationIgnored var openMainWindow: (() -> Void)?
 
     // MARK: Data (from the store)
 
@@ -100,7 +104,13 @@ final class AppModel {
 
     // MARK: - Init
 
-    init(store: FeatureStore, launcher: any TerminalLauncher, prChecker: any PRStatusChecker, configuration: AppConfiguration) {
+    /// `notifier` replaces the real `UserNotificationsNotifier` (tests); `notificationDefaults` holds the Settings
+    /// toggles and the last-seen feature states.
+    init(
+        store: FeatureStore, launcher: any TerminalLauncher, prChecker: any PRStatusChecker,
+        configuration: AppConfiguration, notifier: (any FeatureNotifier)? = nil,
+        notificationDefaults: UserDefaults = .standard
+    ) {
         self.store = store
         self.configuration = configuration
         coordinator = ExecutionCoordinator(store: store, launcher: launcher, prChecker: prChecker)
@@ -108,8 +118,16 @@ final class AppModel {
         if configuration.useFakes { coordinator.trustCheck = { _ in true } }
         if configuration.readsUserDefaults { coordinator.globalSettings = { AppSettings.globalSettings() } }
         watcher = configuration.watchChanges ? try? ChangeWatcher(store: store) : nil
+        if let notifier = notifier ?? (configuration.postNotifications ? UserNotificationsNotifier() : nil) {
+            notifications = NotificationController(
+                notifier: notifier, defaults: notificationDefaults, databasePath: store.path)
+        } else {
+            notifications = nil
+        }
         if configuration.simulateLiveness { simulatedLiveIds = [] }
         reload()
+        notifications?.notifier.onOpen = { [weak self] id in self?.reveal(featureId: id) }
+        coordinator.onEvent = { [weak self] event in self?.notify(event) }
         featureSelection = configuration.initialSelection.intersection(features.map(\.key))
         #if DEBUG
             if let sheet = configuration.initialSheet { activeSheet = DebugSheets.sheet(named: sheet, model: self) }
@@ -117,9 +135,13 @@ final class AppModel {
     }
 
     convenience init(
-        storePath: String, launcher: any TerminalLauncher, prChecker: any PRStatusChecker, configuration: AppConfiguration
+        storePath: String, launcher: any TerminalLauncher, prChecker: any PRStatusChecker,
+        configuration: AppConfiguration, notifier: (any FeatureNotifier)? = nil,
+        notificationDefaults: UserDefaults = .standard
     ) throws {
-        try self.init(store: FeatureStore(path: storePath), launcher: launcher, prChecker: prChecker, configuration: configuration)
+        try self.init(
+            store: FeatureStore(path: storePath), launcher: launcher, prChecker: prChecker, configuration: configuration,
+            notifier: notifier, notificationDefaults: notificationDefaults)
     }
 
     /// The app's model: the default database, and the launcher/checker `configuration` picks.
@@ -137,6 +159,7 @@ final class AppModel {
     /// Safe to call more than once.
     func start() {
         guard tasks.isEmpty else { return }
+        notifications?.notifier.requestAuthorization()
         if let watcher {
             let changes = watcher.changes()
             tasks.append(Task { [weak self] in
@@ -176,6 +199,9 @@ final class AppModel {
             if features != self.features { self.features = features }
             if runs != latestRuns { latestRuns = runs }
             if notes != lastNoteDates { lastNoteDates = notes }
+            notifications?.featuresChanged(
+                features, projectNames: projectNames,
+                statusAuthor: { [store] id in try? store.notes(featureId: id).last { $0.kind == .status }?.author })
             now = Date()
             if simulatedLiveIds != nil, configuration.simulateLiveness {
                 let live = Set(features.filter { $0.status == .inProgress && runs[$0.key] != nil }.map(\.key))
@@ -204,6 +230,28 @@ final class AppModel {
         }
         let detail = try? store.detail(featureId: id)
         if detail != selectedDetail { selectedDetail = detail }
+    }
+
+    // MARK: - Notifications
+
+    private func notify(_ event: CoordinatorEvent) {
+        notifications?.handle(event, feature: try? store.feature(id: event.featureId), projectNames: projectNames)
+    }
+
+    /// Shows the feature: selects it (widening the sidebar scope and clearing the search if they hide it) and brings
+    /// the window forward. What clicking a notification does.
+    func reveal(featureId: Int64) {
+        reload()
+        guard let feature = feature(id: featureId) else { return }
+        if let scope = sidebarSelection, !FeatureQuery.inScope(feature, scope: scope, isLive: isLive) {
+            sidebarSelection = .allFeatures
+        }
+        if !FeatureQuery.matches(feature, terms: FeatureQuery.searchTerms(searchText), projectName: projectNames[feature.projectId]) {
+            searchText = ""
+        }
+        featureSelection = [featureId]
+        NSApp?.activate()
+        openMainWindow?()
     }
 
     var projectsById: [Int64: Project] {

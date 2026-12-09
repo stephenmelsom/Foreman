@@ -29,6 +29,24 @@ public enum CoordinatorError: Error, Sendable, Equatable, LocalizedError {
     }
 }
 
+/// Something the coordinator did on its own that the user may want to hear about (the app turns these into
+/// notifications). Emitted once, when it happens, through `ExecutionCoordinator.onEvent`.
+public enum CoordinatorEvent: Sendable, Equatable {
+    /// A queued feature got a free slot and its tab opened.
+    case queuedFeatureStarted(featureId: Int64)
+    /// A queued feature couldn't start (Ghostty failed, or the workspace isn't trusted). It has left the queue.
+    case launchFailed(featureId: Int64, reason: String)
+    /// The feature's session terminal is gone while the feature is still `in_progress` (the run's
+    /// `sessionEndedNote` was written). Once per run, even across relaunches.
+    case sessionEnded(featureId: Int64)
+
+    public var featureId: Int64 {
+        switch self {
+        case .queuedFeatureStarted(let id), .launchFailed(let id, _), .sessionEnded(let id): id
+        }
+    }
+}
+
 /// The app's single entry point for running features: Execute, bulk Execute, Resume, Focus, liveness, the queue and
 /// PR state refresh. Owns no UI; the app observes it.
 ///
@@ -66,6 +84,8 @@ public final class ExecutionCoordinator {
     public private(set) var livenessKnown = false
     /// Whether Claude Code trusts a repo (`ClaudeTrust.isTrusted`); replaceable for tests.
     public var trustCheck: @Sendable (String) -> Bool = { ClaudeTrust.isTrusted($0) }
+    /// Called on the main actor for every `CoordinatorEvent`, as it happens.
+    @ObservationIgnored public var onEvent: ((CoordinatorEvent) -> Void)?
     /// Bumped whenever a launch opens terminals, so a liveness poll that began before can tell it is stale.
     private var launchGeneration = 0
 
@@ -200,7 +220,10 @@ public final class ExecutionCoordinator {
     /// the terminal ids. On failure, notes the failure on every feature whose tab didn't open and rethrows.
     /// Features that are live, starting or closed (as stored now) are skipped. The rest are `starting` until the
     /// launcher returns.
-    private func start(_ features: [Feature], newWindow: Bool, batch: SessionSettings = .none) async throws {
+    @discardableResult
+    private func start(
+        _ features: [Feature], newWindow: Bool, batch: SessionSettings = .none
+    ) async throws -> Set<Int64> {
         // The plan may be a moment old: use the stored status and title.
         var fresh: [Feature] = []
         for planned in features {
@@ -209,7 +232,7 @@ public final class ExecutionCoordinator {
             else { continue }
             fresh.append(feature)
         }
-        guard !fresh.isEmpty else { return }
+        guard !fresh.isEmpty else { return [] }
         // Claimed before the first suspension, so nothing else can start these meanwhile.
         let ids = Set(fresh.compactMap(\.id))
         starting.formUnion(ids)
@@ -243,7 +266,7 @@ public final class ExecutionCoordinator {
             runs[id] = run
             latestRuns[id] = run
         }
-        try await launch(specs, newWindow: newWindow, runs: runs, action: "Execute")
+        return try await launch(specs, newWindow: newWindow, runs: runs, action: "Execute")
     }
 
     /// The worktree name of the feature's most recent run that had one.
@@ -251,8 +274,11 @@ public final class ExecutionCoordinator {
         try store.runs(featureId: featureId).last { !($0.worktreeName ?? "").isEmpty }?.worktreeName
     }
 
-    /// Opens `specs`, records the terminal ids on `runs`, notes failures.
-    private func launch(_ specs: [LaunchSpec], newWindow: Bool, runs: [Int64: Run], action: String) async throws {
+    /// Opens `specs`, records the terminal ids on `runs`, notes failures. Returns the features whose tab opened.
+    @discardableResult
+    private func launch(
+        _ specs: [LaunchSpec], newWindow: Bool, runs: [Int64: Run], action: String
+    ) async throws -> Set<Int64> {
         let launched: [LaunchedTerminal]
         var failure: (any Error)?
         do {
@@ -274,7 +300,7 @@ public final class ExecutionCoordinator {
             liveTerminalIds.insert(terminal.terminalId)
             opened.insert(terminal.featureId)
         }
-        guard let failure else { return }
+        guard let failure else { return opened }
         let reason = failure.localizedDescription
         for spec in specs where !opened.contains(spec.featureId) {
             _ = try? store.addNote(
@@ -337,16 +363,18 @@ public final class ExecutionCoordinator {
 
     /// Marks every latest run whose terminal opened and is gone now as ended (`FeatureStore.endRun`), which notes
     /// `sessionEndedNote` on features still `in_progress`. The store only does this once per run, so later polls (or
-    /// a restarted app) write nothing more.
+    /// a restarted app) write nothing more. Each note written is also reported as `CoordinatorEvent.sessionEnded`.
     private func recordEndedRuns() {
-        for (featureId, run) in latestRuns {
+        for (featureId, run) in latestRuns.sorted(by: { $0.key < $1.key }) {
             guard let runId = run.id, run.endedAt == nil, let terminal = run.ghosttyTerminalId,
                 !liveTerminalIds.contains(terminal), !starting.contains(featureId)
             else { continue }
             let now = Date()
             do {
-                try store.endRun(runId: runId, at: now, author: Self.author, noteIfInProgress: Self.sessionEndedNote)
+                let note = try store.endRun(
+                    runId: runId, at: now, author: Self.author, noteIfInProgress: Self.sessionEndedNote)
                 latestRuns[featureId]?.endedAt = now
+                if note != nil { onEvent?(.sessionEnded(featureId: featureId)) }
             } catch {
                 // Retried at the next poll.
                 lastError = "#\(featureId): \(error.localizedDescription)"
@@ -373,7 +401,9 @@ public final class ExecutionCoordinator {
                 }
                 if let project = projects[feature.projectId], project.useWorktree, !trustCheck(project.repoPath) {
                     removeFromQueue(featureId: featureId)
-                    lastError = CoordinatorError.untrustedWorkspace(path: project.repoPath).errorDescription
+                    let reason = CoordinatorError.untrustedWorkspace(path: project.repoPath).errorDescription ?? ""
+                    lastError = reason
+                    onEvent?(.launchFailed(featureId: featureId, reason: reason))
                     continue
                 }
                 let cap = max(1, projects[feature.projectId]?.maxParallel ?? 1)
@@ -383,7 +413,14 @@ public final class ExecutionCoordinator {
                 // Leave the queue before starting, so a failed launch isn't retried (and noted) every refresh.
                 let batch = queuedSettings[featureId] ?? .none
                 removeFromQueue(featureId: featureId)
-                try await start([feature], newWindow: false, batch: batch)
+                do {
+                    if try await start([feature], newWindow: false, batch: batch).contains(featureId) {
+                        onEvent?(.queuedFeatureStarted(featureId: featureId))
+                    }
+                } catch {
+                    onEvent?(.launchFailed(featureId: featureId, reason: error.localizedDescription))
+                    throw error
+                }
             }
         } catch {
             lastError = error.localizedDescription

@@ -20,6 +20,10 @@ Claude Code sessions read and write the same database through the `foreman` plug
     - `ExecutionCoordinator` is the app's single entry point for running features.
   - `ForemanMCPCore` + `foreman-mcp`: the stdio MCP server the plugin runs.
 - `App/Sources`: the SwiftUI app (macOS 26). `App/Tests`: Swift Testing (`@testable import Foreman`).
+  - `Notifications/`: macOS notifications. `NotificationKind` lists the events (each has a Settings toggle);
+    `FeatureStateTracker` finds status/PR changes against a last-seen state kept in `UserDefaults`, and
+    `ExecutionCoordinator.onEvent` reports queue starts, queued launch failures and ended sessions. Tests pass a
+    recording `FeatureNotifier`; never post real notifications from a test.
 - `plugin/`: the Claude Code plugin (MCP server launcher, skill, SessionStart hook). `.claude-plugin/marketplace.json`
   makes this repo a local marketplace for it.
 - `project.yml`: XcodeGen. Run `xcodegen generate` after adding or removing app files. The `.xcodeproj` is committed.

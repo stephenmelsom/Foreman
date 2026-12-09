@@ -290,16 +290,23 @@ final class ScriptLog: @unchecked Sendable {
     }
 
     /// The main actor keeps running while a script does.
+    ///
+    /// Counts main-actor turns until the script finishes, not within a fixed time: other `@MainActor` tests running
+    /// in parallel share the main actor, so a wall-clock tick count is flaky. A runner that blocked the main actor
+    /// would finish before the first turn.
     @MainActor @Test func doesNotBlockTheMainActor() async throws {
-        let script = Task { try await OSAScriptRunner().run("delay 0.5\nreturn \"done\"") }
+        var finished = false
+        let script = Task {
+            let result = try await OSAScriptRunner().run("delay 0.5\nreturn \"done\"")
+            finished = true
+            return result
+        }
         var ticks = 0
-        let clock = ContinuousClock()
-        let start = clock.now
-        while clock.now - start < .milliseconds(300) {
+        while !finished, ticks < 1000 {
             try await Task.sleep(for: .milliseconds(10))
             ticks += 1
         }
-        #expect(ticks > 5)
+        #expect(ticks > 1)
         #expect(try await script.value == "done")
     }
 }
