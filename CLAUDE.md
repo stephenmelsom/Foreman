@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+# Foreman
+
+A local Mac app for tracking feature work across repos. Features live in a SQLite database. **Execute** opens a
+Ghostty tab running `claude --dangerously-skip-permissions` on a feature, and bulk Execute opens many at once.
+Claude Code sessions read and write the same database through the `foreman` plugin's MCP server.
+
+## Layout
+- `Packages/ForemanKit`: the headless engine. Run `swift test` here.
+  - `ForemanStore`: the GRDB models (`Project`, `Feature`, `Note`, `Run`), migrations, `FeatureStore`,
+    `DoneContract` and `ChangeWatcher`. Database: `DatabaseLocation.path()`, which is `$FOREMAN_DB` or
+    `~/Library/Application Support/Foreman/foreman.db`.
+  - `ForemanLaunch`:
+    - `ClaudeCommand` builds the claude command lines.
+    - `GhosttyLauncher` (`TerminalLauncher`) drives Ghostty over AppleScript.
+    - `BatchPlanner` decides what a bulk Execute starts, queues or skips.
+    - `GitHubCLIStatusChecker` (`PRStatusChecker`) reads PR state through `gh`.
+    - `ExecutionCoordinator` is the app's single entry point for running features.
+  - `ForemanMCPCore` + `foreman-mcp`: the stdio MCP server the plugin runs.
+- `App/Sources`: the SwiftUI app (macOS 26). `App/Tests`: Swift Testing (`@testable import Foreman`).
+- `plugin/`: the Claude Code plugin (MCP server launcher, skill, SessionStart hook). `.claude-plugin/marketplace.json`
+  makes this repo a local marketplace for it.
+- `project.yml`: XcodeGen. Run `xcodegen generate` after adding or removing app files. The `.xcodeproj` is committed.
+
+## Rules
+- **Schema**: every column is snake_case and every Swift property camelCase, mapped with explicit `CodingKeys`.
+  Schema changes go in a *new* `DatabaseMigrator` migration, never by editing `v1`.
+- **Concurrent writers**: the app and any number of `foreman-mcp` processes write at once. Keep write transactions
+  short, and never hold one across `await` or I/O.
+- **Status changes**: always go through `FeatureStore.updateFeature`, which writes the status note and enforces
+  `DoneContract`. Only the app may pass `enforceContract: false`, and only after the user confirms.
+- **Environment of a session Execute starts**:
+  - `FOREMAN_FEATURE_ID`: the feature id. MCP tools default their `id` to it.
+  - `FOREMAN_SESSION_ID`: the claude `--session-id`. MCP notes are authored `claude:<first 8 chars>`, or `claude`
+    without it.
+  - `FOREMAN_DB`: the database path.
+- **Automation authorship**: the app's own automated writes are authored `foreman`; the user's are `user`.
+- **Tests**:
+  - Use Swift Testing (`import Testing`), with real assertions, not just "doesn't crash".
+  - Use temp-file databases only (`FeatureStore(path:)` on a temp dir); never touch the real database.
+  - Never drive the real Ghostty or `gh` in a test: use fakes of `TerminalLauncher` / `PRStatusChecker`.
+- **Builds by several agents at once**: give each agent its own build dir, `swift test --scratch-path .build/<name>`
+  and `xcodebuild … -derivedDataPath .build/xcode-<name>`.
+
+## Build / run
+```
+cd Packages/ForemanKit && swift test --scratch-path .build/main
+xcodegen generate && xcodebuild -project Foreman.xcodeproj -scheme Foreman -destination 'platform=macOS' -derivedDataPath .build/xcode-main test
+open .build/xcode-main/Build/Products/Debug/Foreman.app
+scripts/install.sh   # Release build → /Applications, embeds foreman-mcp in Contents/Helpers, installs the plugin
+```

@@ -1,0 +1,313 @@
+import Foundation
+import GRDB
+
+/// Where a feature is in its lifecycle: `ready` → Execute → `inProgress` → PR opened → `review` → PR merged → `done`.
+public enum FeatureStatus: String, Codable, Sendable, CaseIterable, Hashable {
+    case idea
+    case ready
+    case inProgress = "in_progress"
+    case review
+    case done
+    case dropped
+
+    /// Display and grouping order (work in flight first).
+    public static let displayOrder: [FeatureStatus] = [.inProgress, .review, .ready, .idea, .done, .dropped]
+
+    public var sortRank: Int { Self.displayOrder.firstIndex(of: self)! }
+
+    public var title: String {
+        switch self {
+        case .idea: "Idea"
+        case .ready: "Ready"
+        case .inProgress: "In Progress"
+        case .review: "Review"
+        case .done: "Done"
+        case .dropped: "Dropped"
+        }
+    }
+
+    /// Statuses whose work is finished; Execute skips them.
+    public var isClosed: Bool { self == .done || self == .dropped }
+}
+
+/// What "done" means for a project's features: what must exist before a feature may enter `review`.
+public enum DoneKind: String, Codable, Sendable, CaseIterable, Hashable {
+    /// A pull request is open and its URL is recorded (`prUrl`).
+    case pr
+    /// The work is committed on a recorded `branch`.
+    case commit
+    /// No check; the human decides.
+    case manual
+
+    public var title: String {
+        switch self {
+        case .pr: "Pull request opened"
+        case .commit: "Committed on a branch"
+        case .manual: "Manual"
+        }
+    }
+}
+
+public enum PRState: String, Codable, Sendable, CaseIterable, Hashable {
+    case open, merged, closed
+}
+
+public enum NoteKind: String, Codable, Sendable, CaseIterable, Hashable {
+    /// Free-form note.
+    case note
+    /// A progress report from a working session.
+    case progress
+    /// A question for the human.
+    case question
+    /// Written automatically on every status change.
+    case status
+}
+
+public struct Project: Codable, Sendable, Hashable, Identifiable {
+    public var id: Int64?
+    public var name: String
+    /// Absolute path of the repository's main checkout. Unique.
+    public var repoPath: String
+    /// Execute passes `--worktree feat-<id>-<slug>` to claude.
+    public var useWorktree: Bool
+    /// Extra arguments appended to every `claude` launch, as typed in a shell (e.g. `--model opus`).
+    public var extraClaudeArgs: String
+    public var doneKind: DoneKind
+    /// Markdown checklist quoted to every session as the definition of done.
+    public var doneChecklist: String
+    /// Most live sessions bulk Execute runs at once for this project.
+    public var maxParallel: Int
+    public var createdAt: Date
+
+    public static let defaultDoneChecklist = """
+        - The repo's tests (and local CI, if it has one) pass.
+        - The work is committed on its own branch and pushed.
+        - A pull request is open against the default branch (`gh pr create`).
+        - `update_feature` records `branch` and `pr_url`, and sets the status to `review`.
+        """
+
+    public init(
+        id: Int64? = nil,
+        name: String,
+        repoPath: String,
+        useWorktree: Bool = true,
+        extraClaudeArgs: String = "",
+        doneKind: DoneKind = .pr,
+        doneChecklist: String = Project.defaultDoneChecklist,
+        maxParallel: Int = 4,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.name = name
+        self.repoPath = repoPath
+        self.useWorktree = useWorktree
+        self.extraClaudeArgs = extraClaudeArgs
+        self.doneKind = doneKind
+        self.doneChecklist = doneChecklist
+        self.maxParallel = maxParallel
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name
+        case repoPath = "repo_path"
+        case useWorktree = "use_worktree"
+        case extraClaudeArgs = "extra_claude_args"
+        case doneKind = "done_kind"
+        case doneChecklist = "done_checklist"
+        case maxParallel = "max_parallel"
+        case createdAt = "created_at"
+    }
+}
+
+public struct Feature: Codable, Sendable, Hashable, Identifiable {
+    public var id: Int64?
+    public var projectId: Int64
+    public var title: String
+    /// Markdown spec.
+    public var body: String
+    /// Markdown acceptance criteria for this feature, on top of the project's done checklist.
+    public var acceptance: String
+    public var status: FeatureStatus
+    /// Higher is more important. 0 is normal.
+    public var priority: Int
+    public var branch: String?
+    public var prUrl: String?
+    public var prState: PRState?
+    /// `user` or `claude` (or `claude:<session>`).
+    public var createdBy: String
+    public var createdAt: Date
+    public var updatedAt: Date
+
+    public init(
+        id: Int64? = nil,
+        projectId: Int64,
+        title: String,
+        body: String = "",
+        acceptance: String = "",
+        status: FeatureStatus = .idea,
+        priority: Int = 0,
+        branch: String? = nil,
+        prUrl: String? = nil,
+        prState: PRState? = nil,
+        createdBy: String = "user",
+        createdAt: Date = Date(),
+        updatedAt: Date = Date()
+    ) {
+        self.id = id
+        self.projectId = projectId
+        self.title = title
+        self.body = body
+        self.acceptance = acceptance
+        self.status = status
+        self.priority = priority
+        self.branch = branch
+        self.prUrl = prUrl
+        self.prState = prState
+        self.createdBy = createdBy
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+    }
+
+    /// A short, branch-safe slug of the title: lowercase ASCII letters and digits joined by `-`, at most 40 characters.
+    public var slug: String {
+        var out = ""
+        var lastDash = true
+        for scalar in title.lowercased().unicodeScalars {
+            if scalar.isASCII, CharacterSet.alphanumerics.contains(scalar) {
+                out.unicodeScalars.append(scalar)
+                lastDash = false
+            } else if !lastDash {
+                out.append("-")
+                lastDash = true
+            }
+            if out.count >= 40 { break }
+        }
+        while out.hasSuffix("-") { out.removeLast() }
+        return out.isEmpty ? "feature" : out
+    }
+
+    /// The worktree / branch name Execute uses: `feat-<id>-<slug>`.
+    public var worktreeName: String { "feat-\(id ?? 0)-\(slug)" }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case projectId = "project_id"
+        case title, body, acceptance, status, priority, branch
+        case prUrl = "pr_url"
+        case prState = "pr_state"
+        case createdBy = "created_by"
+        case createdAt = "created_at"
+        case updatedAt = "updated_at"
+    }
+}
+
+public struct Note: Codable, Sendable, Hashable, Identifiable {
+    public var id: Int64?
+    public var featureId: Int64
+    /// `user`, `foreman` (the app's own automation) or `claude:<session>`.
+    public var author: String
+    public var kind: NoteKind
+    public var body: String
+    public var createdAt: Date
+
+    public init(id: Int64? = nil, featureId: Int64, author: String, kind: NoteKind = .note, body: String, createdAt: Date = Date()) {
+        self.id = id
+        self.featureId = featureId
+        self.author = author
+        self.kind = kind
+        self.body = body
+        self.createdAt = createdAt
+    }
+
+    public var isFromClaude: Bool { author.hasPrefix("claude") }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case featureId = "feature_id"
+        case author, kind, body
+        case createdAt = "created_at"
+    }
+}
+
+/// One Claude Code session started by Execute (or Resume).
+public struct Run: Codable, Sendable, Hashable, Identifiable {
+    public var id: Int64?
+    public var featureId: Int64
+    /// The claude `--session-id` UUID (lowercase).
+    public var sessionId: String
+    /// `--worktree` name, when the project uses worktrees.
+    public var worktreeName: String?
+    /// Directory the terminal started in.
+    public var workingDirectory: String
+    /// Ghostty's stable terminal id, once the tab exists.
+    public var ghosttyTerminalId: String?
+    public var startedAt: Date
+
+    public init(
+        id: Int64? = nil,
+        featureId: Int64,
+        sessionId: String,
+        worktreeName: String? = nil,
+        workingDirectory: String,
+        ghosttyTerminalId: String? = nil,
+        startedAt: Date = Date()
+    ) {
+        self.id = id
+        self.featureId = featureId
+        self.sessionId = sessionId
+        self.worktreeName = worktreeName
+        self.workingDirectory = workingDirectory
+        self.ghosttyTerminalId = ghosttyTerminalId
+        self.startedAt = startedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case featureId = "feature_id"
+        case sessionId = "session_id"
+        case worktreeName = "worktree_name"
+        case workingDirectory = "working_directory"
+        case ghosttyTerminalId = "ghostty_terminal_id"
+        case startedAt = "started_at"
+    }
+}
+
+/// Everything about one feature: what `get_feature` returns and the detail view shows.
+public struct FeatureDetail: Codable, Sendable, Hashable {
+    public var feature: Feature
+    public var project: Project
+    public var notes: [Note]
+    public var runs: [Run]
+    public var contract: DoneContract
+
+    public init(feature: Feature, project: Project, notes: [Note], runs: [Run]) {
+        self.feature = feature
+        self.project = project
+        self.notes = notes
+        self.runs = runs
+        self.contract = DoneContract(project: project, feature: feature)
+    }
+}
+
+// MARK: - GRDB
+
+extension Project: FetchableRecord, MutablePersistableRecord {
+    public static let databaseTableName = "projects"
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
+extension Feature: FetchableRecord, MutablePersistableRecord {
+    public static let databaseTableName = "features"
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
+extension Note: FetchableRecord, MutablePersistableRecord {
+    public static let databaseTableName = "notes"
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
+extension Run: FetchableRecord, MutablePersistableRecord {
+    public static let databaseTableName = "runs"
+    public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}

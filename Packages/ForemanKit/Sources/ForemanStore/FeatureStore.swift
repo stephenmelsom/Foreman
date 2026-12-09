@@ -1,0 +1,348 @@
+import Foundation
+import GRDB
+
+/// The Foreman database. One `FeatureStore` per process; the app and every `foreman-mcp` process open the same file.
+///
+/// WAL mode plus a busy timeout lets several processes write safely (GRDB opens every write as IMMEDIATE).
+/// Writes made by another process are not observed here: use `ChangeWatcher` for that.
+public final class FeatureStore: Sendable {
+    public let path: String
+    public let dbPool: DatabasePool
+
+    /// Opens (creating if needed) the database at `path` and migrates it.
+    public init(path: String) throws {
+        self.path = path
+        let dir = (path as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        var config = Configuration()
+        config.busyMode = .timeout(5)
+        config.foreignKeysEnabled = true
+        dbPool = try DatabasePool(path: path, configuration: config)
+        try Self.migrator.migrate(dbPool)
+    }
+
+    /// Opens the database at `DatabaseLocation.path()` (`$FOREMAN_DB`, or Application Support).
+    public static func openDefault() throws -> FeatureStore {
+        try FeatureStore(path: DatabaseLocation.path())
+    }
+
+    // MARK: - Schema
+
+    static var migrator: DatabaseMigrator {
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("v1") { db in
+            try db.create(table: "projects") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("name", .text).notNull()
+                t.column("repo_path", .text).notNull().unique()
+                t.column("use_worktree", .boolean).notNull().defaults(to: true)
+                t.column("extra_claude_args", .text).notNull().defaults(to: "")
+                t.column("done_kind", .text).notNull().defaults(to: DoneKind.pr.rawValue)
+                t.column("done_checklist", .text).notNull().defaults(to: Project.defaultDoneChecklist)
+                t.column("max_parallel", .integer).notNull().defaults(to: 4)
+                t.column("created_at", .datetime).notNull()
+            }
+            try db.create(table: "features") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("project_id", .integer).notNull().indexed().references("projects", onDelete: .cascade)
+                t.column("title", .text).notNull()
+                t.column("body", .text).notNull().defaults(to: "")
+                t.column("acceptance", .text).notNull().defaults(to: "")
+                t.column("status", .text).notNull().defaults(to: FeatureStatus.idea.rawValue).indexed()
+                t.column("priority", .integer).notNull().defaults(to: 0)
+                t.column("branch", .text)
+                t.column("pr_url", .text)
+                t.column("pr_state", .text)
+                t.column("created_by", .text).notNull().defaults(to: "user")
+                t.column("created_at", .datetime).notNull()
+                t.column("updated_at", .datetime).notNull()
+            }
+            try db.create(table: "notes") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("feature_id", .integer).notNull().indexed().references("features", onDelete: .cascade)
+                t.column("author", .text).notNull()
+                t.column("kind", .text).notNull().defaults(to: NoteKind.note.rawValue)
+                t.column("body", .text).notNull()
+                t.column("created_at", .datetime).notNull()
+            }
+            try db.create(table: "runs") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("feature_id", .integer).notNull().indexed().references("features", onDelete: .cascade)
+                t.column("session_id", .text).notNull()
+                t.column("worktree_name", .text)
+                t.column("working_directory", .text).notNull()
+                t.column("ghostty_terminal_id", .text)
+                t.column("started_at", .datetime).notNull()
+            }
+        }
+        return migrator
+    }
+
+    // MARK: - Projects
+
+    public func projects() throws -> [Project] {
+        try dbPool.read { db in
+            try Project.order(Column("name").collating(.localizedCaseInsensitiveCompare)).fetchAll(db)
+        }
+    }
+
+    public func project(id: Int64) throws -> Project? {
+        try dbPool.read { db in try Project.fetchOne(db, key: id) }
+    }
+
+    /// The project whose `repoPath` is `repoPath` after standardising both (trailing slashes, `..`, symlinks).
+    public func project(repoPath: String) throws -> Project? {
+        let wanted = Self.normalise(repoPath)
+        return try projects().first { Self.normalise($0.repoPath) == wanted }
+    }
+
+    /// Inserts a project. `repoPath` is stored normalised. Throws `StoreError.duplicateProject` if it's already tracked.
+    @discardableResult
+    public func addProject(_ project: Project) throws -> Project {
+        var project = project
+        project.repoPath = Self.normalise(project.repoPath)
+        if try self.project(repoPath: project.repoPath) != nil { throw StoreError.duplicateProject(project.repoPath) }
+        return try dbPool.write { db in
+            try project.insert(db)
+            return project
+        }
+    }
+
+    public func updateProject(_ project: Project) throws {
+        try dbPool.write { db in try project.update(db) }
+    }
+
+    /// Deletes the project and (cascading) its features, notes and runs.
+    public func deleteProject(id: Int64) throws {
+        _ = try dbPool.write { db in try Project.deleteOne(db, key: id) }
+    }
+
+    // MARK: - Features
+
+    /// Features, filtered by project and/or status, sorted by status (`FeatureStatus.displayOrder`),
+    /// then priority (high first), then id.
+    public func features(projectId: Int64? = nil, statuses: Set<FeatureStatus>? = nil) throws -> [Feature] {
+        let all = try dbPool.read { db in
+            var request = Feature.all()
+            if let projectId { request = request.filter(Column("project_id") == projectId) }
+            if let statuses { request = request.filter(statuses.map(\.rawValue).contains(Column("status"))) }
+            return try request.fetchAll(db)
+        }
+        return all.sorted { a, b in
+            if a.status.sortRank != b.status.sortRank { return a.status.sortRank < b.status.sortRank }
+            if a.priority != b.priority { return a.priority > b.priority }
+            return (a.id ?? 0) < (b.id ?? 0)
+        }
+    }
+
+    public func feature(id: Int64) throws -> Feature? {
+        try dbPool.read { db in try Feature.fetchOne(db, key: id) }
+    }
+
+    @discardableResult
+    public func createFeature(
+        projectId: Int64,
+        title: String,
+        body: String = "",
+        acceptance: String = "",
+        status: FeatureStatus = .idea,
+        priority: Int = 0,
+        createdBy: String = "user"
+    ) throws -> Feature {
+        let now = Date()
+        var feature = Feature(
+            projectId: projectId, title: title, body: body, acceptance: acceptance, status: status,
+            priority: priority, createdBy: createdBy, createdAt: now, updatedAt: now)
+        return try dbPool.write { db in
+            guard try Project.exists(db, key: projectId) else { throw StoreError.noSuchProject(projectId) }
+            try feature.insert(db)
+            return feature
+        }
+    }
+
+    /// Applies `change` to feature `id` in one transaction and returns the result.
+    ///
+    /// A status change appends a `status` note by `author` (with `change.statusNote` appended, if any).
+    /// With `enforceContract`, moving into `review`/`done` checks the project's `DoneContract` against the
+    /// feature *after* the change, so one call may set `prUrl` and `status: review` together.
+    @discardableResult
+    public func updateFeature(
+        id: Int64,
+        _ change: FeatureChange,
+        author: String,
+        enforceContract: Bool = true
+    ) throws -> Feature {
+        try dbPool.write { db in
+            guard var feature = try Feature.fetchOne(db, key: id) else { throw StoreError.noSuchFeature(id) }
+            let oldStatus = feature.status
+            change.apply(to: &feature)
+            if feature.status != oldStatus, enforceContract,
+                let project = try Project.fetchOne(db, key: feature.projectId)
+            {
+                try DoneContract(project: project, feature: feature).validate(moving: feature, to: feature.status)
+            }
+            feature.updatedAt = Date()
+            try feature.update(db)
+            if feature.status != oldStatus {
+                var text = "\(oldStatus.title) → \(feature.status.title)"
+                if let extra = change.statusNote?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty {
+                    text += ": \(extra)"
+                }
+                var note = Note(featureId: id, author: author, kind: .status, body: text)
+                try note.insert(db)
+            }
+            return feature
+        }
+    }
+
+    public func deleteFeature(id: Int64) throws {
+        _ = try dbPool.write { db in try Feature.deleteOne(db, key: id) }
+    }
+
+    /// Everything about a feature, or nil if it doesn't exist.
+    public func detail(featureId: Int64) throws -> FeatureDetail? {
+        try dbPool.read { db in
+            guard let feature = try Feature.fetchOne(db, key: featureId),
+                let project = try Project.fetchOne(db, key: feature.projectId)
+            else { return nil }
+            let notes = try Note.filter(Column("feature_id") == featureId).order(Column("created_at"), Column("id")).fetchAll(db)
+            let runs = try Run.filter(Column("feature_id") == featureId).order(Column("started_at"), Column("id")).fetchAll(db)
+            return FeatureDetail(feature: feature, project: project, notes: notes, runs: runs)
+        }
+    }
+
+    // MARK: - Notes
+
+    public func notes(featureId: Int64) throws -> [Note] {
+        try dbPool.read { db in
+            try Note.filter(Column("feature_id") == featureId).order(Column("created_at"), Column("id")).fetchAll(db)
+        }
+    }
+
+    @discardableResult
+    public func addNote(featureId: Int64, author: String, kind: NoteKind = .note, body: String) throws -> Note {
+        var note = Note(featureId: featureId, author: author, kind: kind, body: body)
+        return try dbPool.write { db in
+            guard try Feature.exists(db, key: featureId) else { throw StoreError.noSuchFeature(featureId) }
+            try note.insert(db)
+            return note
+        }
+    }
+
+    /// The newest note time per feature: drives the list's "recent activity" dot.
+    public func lastNoteDates() throws -> [Int64: Date] {
+        try dbPool.read { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT feature_id, MAX(created_at) AS last FROM notes GROUP BY feature_id")
+            var out: [Int64: Date] = [:]
+            for row in rows {
+                if let id: Int64 = row["feature_id"], let date: Date = row["last"] { out[id] = date }
+            }
+            return out
+        }
+    }
+
+    // MARK: - Runs
+
+    public func runs(featureId: Int64) throws -> [Run] {
+        try dbPool.read { db in
+            try Run.filter(Column("feature_id") == featureId).order(Column("started_at"), Column("id")).fetchAll(db)
+        }
+    }
+
+    /// Every feature's most recent run.
+    public func latestRuns() throws -> [Int64: Run] {
+        let all = try dbPool.read { db in try Run.order(Column("started_at"), Column("id")).fetchAll(db) }
+        var out: [Int64: Run] = [:]
+        for run in all { out[run.featureId] = run }
+        return out
+    }
+
+    @discardableResult
+    public func addRun(_ run: Run) throws -> Run {
+        var run = run
+        return try dbPool.write { db in
+            try run.insert(db)
+            return run
+        }
+    }
+
+    public func setTerminalId(runId: Int64, terminalId: String?) throws {
+        try dbPool.write { db in
+            try db.execute(sql: "UPDATE runs SET ghostty_terminal_id = ? WHERE id = ?", arguments: [terminalId, runId])
+        }
+    }
+
+    // MARK: - Helpers
+
+    /// Standardised absolute path without a trailing slash, symlinks resolved.
+    public static func normalise(_ path: String) -> String {
+        let expanded = (path as NSString).expandingTildeInPath
+        var url = URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath()
+        if url.path.count > 1, url.path.hasSuffix("/") { url = url.deletingLastPathComponent() }
+        return url.path
+    }
+}
+
+/// A partial update to a feature. Nil fields are left alone; `clear…` flags set optional fields to nil.
+public struct FeatureChange: Sendable, Equatable {
+    public var title: String?
+    public var body: String?
+    public var acceptance: String?
+    public var status: FeatureStatus?
+    public var priority: Int?
+    public var branch: String?
+    public var prUrl: String?
+    public var prState: PRState?
+    public var clearBranch = false
+    public var clearPR = false
+    /// Appended to the automatic status note (e.g. "changes requested: …").
+    public var statusNote: String?
+
+    public init(
+        title: String? = nil, body: String? = nil, acceptance: String? = nil, status: FeatureStatus? = nil,
+        priority: Int? = nil, branch: String? = nil, prUrl: String? = nil, prState: PRState? = nil,
+        clearBranch: Bool = false, clearPR: Bool = false, statusNote: String? = nil
+    ) {
+        self.title = title
+        self.body = body
+        self.acceptance = acceptance
+        self.status = status
+        self.priority = priority
+        self.branch = branch
+        self.prUrl = prUrl
+        self.prState = prState
+        self.clearBranch = clearBranch
+        self.clearPR = clearPR
+        self.statusNote = statusNote
+    }
+
+    public func apply(to feature: inout Feature) {
+        if let title { feature.title = title }
+        if let body { feature.body = body }
+        if let acceptance { feature.acceptance = acceptance }
+        if let status { feature.status = status }
+        if let priority { feature.priority = priority }
+        if clearBranch { feature.branch = nil }
+        if let branch { feature.branch = branch }
+        if clearPR {
+            feature.prUrl = nil
+            feature.prState = nil
+        }
+        if let prUrl { feature.prUrl = prUrl }
+        if let prState { feature.prState = prState }
+    }
+}
+
+public enum StoreError: Error, Sendable, Equatable, LocalizedError {
+    case noSuchProject(Int64)
+    case noSuchFeature(Int64)
+    case duplicateProject(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .noSuchProject(let id): "No project with id \(id)."
+        case .noSuchFeature(let id): "No feature with id \(id)."
+        case .duplicateProject(let path): "A project for \(path) already exists."
+        }
+    }
+}

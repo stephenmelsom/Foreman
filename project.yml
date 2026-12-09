@@ -1,0 +1,74 @@
+name: Foreman
+options:
+  bundleIdPrefix: com.stephenmelsom
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    ENABLE_HARDENED_RUNTIME: NO
+packages:
+  ForemanKit:
+    path: Packages/ForemanKit
+targets:
+  Foreman:
+    type: application
+    platform: macOS
+    sources:
+      - path: App/Sources
+      - path: App/Resources
+        optional: true
+    dependencies:
+      - package: ForemanKit
+        product: ForemanStore
+      - package: ForemanKit
+        product: ForemanLaunch
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Foreman
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSApplicationCategoryType: public.app-category.developer-tools
+        NSAppleEventsUsageDescription: Foreman opens Ghostty tabs that run Claude Code on your features.
+    entitlements:
+      path: App/Foreman.entitlements
+      properties:
+        # Not sandboxed: Foreman reads repo paths and runs gh. Apple Events drive Ghostty.
+        com.apple.security.automation.apple-events: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stephenmelsom.foreman
+        ENABLE_APP_SANDBOX: NO
+        GENERATE_INFOPLIST_FILE: NO
+  ForemanTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: App/Tests
+    dependencies:
+      - target: Foreman
+      - package: ForemanKit
+        product: ForemanStore
+      - package: ForemanKit
+        product: ForemanLaunch
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        BUNDLE_LOADER: $(TEST_HOST)
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Foreman.app/Contents/MacOS/Foreman
+schemes:
+  Foreman:
+    build:
+      targets:
+        Foreman: all
+        ForemanTests: [test]
+    test:
+      targets:
+        - ForemanTests

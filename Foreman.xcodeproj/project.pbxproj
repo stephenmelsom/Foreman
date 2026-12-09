@@ -1,0 +1,483 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		327806D0E8C6ED11C0DC557B /* ForemanLaunch in Frameworks */ = {isa = PBXBuildFile; productRef = 3663F9D32D6F30C6E0654BA4 /* ForemanLaunch */; };
+		47CB2B9BF41A016F9A61C00F /* PlaceholderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C60B5422A6D3899F3688152A /* PlaceholderTests.swift */; };
+		889AD32F47F09D1627B65B8C /* ForemanLaunch in Frameworks */ = {isa = PBXBuildFile; productRef = E170687DC70BFE756F128861 /* ForemanLaunch */; };
+		B4A35BEDF946C86685F2AD31 /* ForemanStore in Frameworks */ = {isa = PBXBuildFile; productRef = F6E44767FE132ED916FAB835 /* ForemanStore */; };
+		FB1183660B1C2E5AE8684236 /* ForemanStore in Frameworks */ = {isa = PBXBuildFile; productRef = A60B307F7502124DECC8A2B2 /* ForemanStore */; };
+		FB320162FEA76B887F6A1F4B /* ForemanApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A8B2956510A5F3637CC2082 /* ForemanApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		7FDC3D058E698B7EFDC6C90F /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 935832D0B72DAD72C3BE871F /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F4805188555A70F62EC3161A;
+			remoteInfo = Foreman;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		2A8B2956510A5F3637CC2082 /* ForemanApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForemanApp.swift; sourceTree = "<group>"; };
+		7D9F202280C03B3299CFFA91 /* ForemanTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ForemanTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		8A1046506AE932EA2D359C9A /* ForemanKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ForemanKit; path = Packages/ForemanKit; sourceTree = SOURCE_ROOT; };
+		C60B5422A6D3899F3688152A /* PlaceholderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceholderTests.swift; sourceTree = "<group>"; };
+		E6BA78E04AFF076AA771787B /* Foreman.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Foreman.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		653800F23FA15C665CC6EDEF /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FB1183660B1C2E5AE8684236 /* ForemanStore in Frameworks */,
+				889AD32F47F09D1627B65B8C /* ForemanLaunch in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C75AB415C62C794B2A3C1AAD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B4A35BEDF946C86685F2AD31 /* ForemanStore in Frameworks */,
+				327806D0E8C6ED11C0DC557B /* ForemanLaunch in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		1BA6A93A4A3E3EB94570B6D3 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				7F6230702E85612D1E89A6D6 /* Sources */,
+				ECC811D9183FBEA51FA3C259 /* Tests */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		4326B4419FA8D8CF23C566F2 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				E6BA78E04AFF076AA771787B /* Foreman.app */,
+				7D9F202280C03B3299CFFA91 /* ForemanTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		54DBEFB61B10B85500DD3DF1 = {
+			isa = PBXGroup;
+			children = (
+				1BA6A93A4A3E3EB94570B6D3 /* App */,
+				56C06C571F7AF77BF4B52F6D /* Packages */,
+				4326B4419FA8D8CF23C566F2 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		56C06C571F7AF77BF4B52F6D /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				8A1046506AE932EA2D359C9A /* ForemanKit */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+		7F6230702E85612D1E89A6D6 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				2A8B2956510A5F3637CC2082 /* ForemanApp.swift */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		ECC811D9183FBEA51FA3C259 /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				C60B5422A6D3899F3688152A /* PlaceholderTests.swift */,
+			);
+			path = Tests;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4416D1F8F05EA4F3E5355AED /* ForemanTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BCDA4A10702EB325CF94DBB8 /* Build configuration list for PBXNativeTarget "ForemanTests" */;
+			buildPhases = (
+				C52B47D106406DEDD5CC5508 /* Sources */,
+				653800F23FA15C665CC6EDEF /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4DBD80EAC49491F92F459CB4 /* PBXTargetDependency */,
+			);
+			name = ForemanTests;
+			packageProductDependencies = (
+				A60B307F7502124DECC8A2B2 /* ForemanStore */,
+				E170687DC70BFE756F128861 /* ForemanLaunch */,
+			);
+			productName = ForemanTests;
+			productReference = 7D9F202280C03B3299CFFA91 /* ForemanTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		F4805188555A70F62EC3161A /* Foreman */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E8B54BE95D811F469C681E6A /* Build configuration list for PBXNativeTarget "Foreman" */;
+			buildPhases = (
+				2DC438F25DDB68A731C078F9 /* Sources */,
+				C75AB415C62C794B2A3C1AAD /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Foreman;
+			packageProductDependencies = (
+				F6E44767FE132ED916FAB835 /* ForemanStore */,
+				3663F9D32D6F30C6E0654BA4 /* ForemanLaunch */,
+			);
+			productName = Foreman;
+			productReference = E6BA78E04AFF076AA771787B /* Foreman.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		935832D0B72DAD72C3BE871F /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					4416D1F8F05EA4F3E5355AED = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+					F4805188555A70F62EC3161A = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Manual;
+					};
+				};
+			};
+			buildConfigurationList = 6EB673767EABFAA7FEB5D117 /* Build configuration list for PBXProject "Foreman" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 54DBEFB61B10B85500DD3DF1;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				6EE32812F4F02A0C0C23E2D6 /* XCLocalSwiftPackageReference "Packages/ForemanKit" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4326B4419FA8D8CF23C566F2 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				F4805188555A70F62EC3161A /* Foreman */,
+				4416D1F8F05EA4F3E5355AED /* ForemanTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		2DC438F25DDB68A731C078F9 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FB320162FEA76B887F6A1F4B /* ForemanApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C52B47D106406DEDD5CC5508 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				47CB2B9BF41A016F9A61C00F /* PlaceholderTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		4DBD80EAC49491F92F459CB4 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F4805188555A70F62EC3161A /* Foreman */;
+			targetProxy = 7FDC3D058E698B7EFDC6C90F /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		4E583FD496023C028A9D8861 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		57E2BFDFE9886902BBBA9DE3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/Foreman.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stephenmelsom.foreman;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		5F4AF02E98C726252DC5BCBA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = NO;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		DA30512E5D35CBBDE894180C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stephenmelsom.ForemanTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Foreman.app/Contents/MacOS/Foreman";
+			};
+			name = Release;
+		};
+		EE91F79C0CEBBE72EC03AE4F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = App/Foreman.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = App/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stephenmelsom.foreman;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		F7B6BCE13C61A677C2C01857 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.stephenmelsom.ForemanTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Foreman.app/Contents/MacOS/Foreman";
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		6EB673767EABFAA7FEB5D117 /* Build configuration list for PBXProject "Foreman" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4E583FD496023C028A9D8861 /* Debug */,
+				5F4AF02E98C726252DC5BCBA /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		BCDA4A10702EB325CF94DBB8 /* Build configuration list for PBXNativeTarget "ForemanTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F7B6BCE13C61A677C2C01857 /* Debug */,
+				DA30512E5D35CBBDE894180C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		E8B54BE95D811F469C681E6A /* Build configuration list for PBXNativeTarget "Foreman" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				EE91F79C0CEBBE72EC03AE4F /* Debug */,
+				57E2BFDFE9886902BBBA9DE3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		6EE32812F4F02A0C0C23E2D6 /* XCLocalSwiftPackageReference "Packages/ForemanKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/ForemanKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		3663F9D32D6F30C6E0654BA4 /* ForemanLaunch */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ForemanLaunch;
+		};
+		A60B307F7502124DECC8A2B2 /* ForemanStore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ForemanStore;
+		};
+		E170687DC70BFE756F128861 /* ForemanLaunch */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ForemanLaunch;
+		};
+		F6E44767FE132ED916FAB835 /* ForemanStore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ForemanStore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 935832D0B72DAD72C3BE871F /* Project object */;
+}
