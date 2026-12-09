@@ -27,11 +27,14 @@ Requirements:
 The first Execute makes macOS ask whether Foreman may control Ghostty. Allow it; you can change it later in System Settings ▸ Privacy & Security ▸ Automation.
 
 ## Using it from Claude Code
+**Set up each repo once:** run `/foreman:setup` in a Claude Code session in that repo. It adds the repo as a project if needed. It then reads the repo's CLAUDE.md, CI scripts and PR conventions, and proposes a project-specific definition of done, worktree setting and parallel cap. You confirm before it writes anything. Running Claude Code in the repo also accepts Claude Code's trust dialog there, which `--worktree` sessions need.
+
 Sessions that Foreman starts already know their feature. A SessionStart hook briefs them, and the tools default to that feature. In any other session in a tracked repo you can say things like *"file a Foreman feature for the flaky export test"* or *"what's in review?"*.
 
 | tool | what it does |
 |---|---|
 | `list_projects` / `add_project` | the tracked repos |
+| `get_project` / `update_project` | a project's settings: definition of done, worktrees, parallel cap |
 | `list_features` | filter by project and status |
 | `get_feature` | spec, acceptance criteria, definition of done, notes, runs |
 | `create_feature` | file new work (as idea or ready) |

@@ -47,6 +47,21 @@ struct Arguments {
         throw ToolError("`\(key)` must be an integer, not \(value.typeName).")
     }
 
+    func bool(_ key: String) throws -> Bool? {
+        guard let value = values[key] else { return nil }
+        switch value {
+        case .bool(let b): return b
+        case .string(let s):
+            switch s.trimmingCharacters(in: .whitespaces).lowercased() {
+            case "true", "yes", "1": return true
+            case "false", "no", "0": return false
+            default: break
+            }
+        default: break
+        }
+        throw ToolError("`\(key)` must be true or false, not \(value.typeName).")
+    }
+
     func status(_ key: String) throws -> FeatureStatus? {
         guard let raw = try string(key) else { return nil }
         return try Self.parseStatus(raw, key: key)

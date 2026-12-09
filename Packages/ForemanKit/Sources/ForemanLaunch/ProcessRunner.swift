@@ -89,14 +89,16 @@ public enum ProcessRunner {
                 if let timeout {
                     DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout.timeInterval) {
                         guard box.isPending else { return }
-                        box.stop()
+                        // Resolve before signalling: once terminated, the process can exit and its normal
+                        // completion would otherwise win the race and report status 15 instead of the timeout.
                         box.finish(.failure(ProcessTimedOut(command: command, timeout: timeout)))
+                        box.stop()
                     }
                 }
             }
         } onCancel: {
-            box.stop()
             box.finish(.failure(CancellationError()))
+            box.stop()
         }
     }
 

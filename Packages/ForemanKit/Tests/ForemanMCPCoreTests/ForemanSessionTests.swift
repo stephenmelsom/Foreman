@@ -73,7 +73,7 @@ func jsonRows(_ text: String) throws -> [[String: Any]] {
         let names = ForemanSession.toolSpecs.map(\.name)
         #expect(names == [
             "list_projects", "list_features", "get_feature", "create_feature", "update_feature", "add_note",
-            "add_project",
+            "add_project", "get_project", "update_project",
         ])
         for spec in ForemanSession.toolSpecs {
             guard case .object(let schema) = spec.schema else {
@@ -480,5 +480,61 @@ func jsonRows(_ text: String) throws -> [[String: Any]] {
         #expect(project.repoPath == repo)
         try temp.store.createFeature(projectId: project.id!, title: "Found it")
         #expect(try session.call(name: "list_features").hasPrefix("Features in project Main Repo:"))
+    }
+}
+
+@Suite struct ProjectSettingsTests {
+    @Test func getAndUpdateProjectFromCwd() throws {
+        let temp = try TempStore()
+        let repo = try temp.makeDir("whittle")
+        let worktree = repo + "/.claude/worktrees/feat-1-x"
+        let session = temp.session(cwd: worktree, repos: [repo: [worktree]])
+        _ = try session.call(name: "add_project", arguments: [:])
+
+        let before = try jsonBody(try session.call(name: "get_project"))
+        #expect(before["repo_path"] as? String == repo)
+        #expect(before["done_kind"] as? String == "pr")
+
+        let out = try session.call(
+            name: "update_project",
+            arguments: [
+                "done_checklist": "- scripts/ci-local.sh passes\n- PR open",
+                "max_parallel": 3, "use_worktree": false, "extra_claude_args": " --model opus ",
+            ])
+        #expect(out.contains("done_checklist, max_parallel"))
+        let project = try #require(try temp.store.project(repoPath: repo))
+        #expect(project.doneChecklist == "- scripts/ci-local.sh passes\n- PR open")
+        #expect(project.maxParallel == 3)
+        #expect(!project.useWorktree)
+        #expect(project.extraClaudeArgs == "--model opus")
+        #expect(project.doneKind == .pr, "fields not passed stay as they were")
+
+        // An empty checklist resets to the default; done_kind is validated.
+        _ = try session.call(name: "update_project", arguments: ["done_checklist": "  ", "done_kind": "COMMIT"])
+        let reset = try #require(try temp.store.project(repoPath: repo))
+        #expect(reset.doneChecklist == Project.defaultDoneChecklist)
+        #expect(reset.doneKind == .commit)
+    }
+
+    @Test func updateProjectErrors() throws {
+        let temp = try TempStore()
+        let repo = try temp.makeDir("r")
+        let session = temp.session(cwd: repo, repos: [repo: []])
+        #expect(errorMessage { try session.call(name: "get_project") }?.contains("isn't in a tracked project") == true)
+        _ = try session.call(name: "add_project")
+        #expect(errorMessage { try session.call(name: "update_project") }?.contains("Nothing to update") == true)
+        #expect(errorMessage { try session.call(name: "update_project", arguments: ["done_kind": "vibes"]) }?
+            .contains("Valid kinds: pr, commit, manual") == true)
+        #expect(errorMessage { try session.call(name: "update_project", arguments: ["max_parallel": 0]) }?
+            .contains("between 1 and 16") == true)
+        #expect(errorMessage { try session.call(name: "update_project", arguments: ["use_worktree": "maybe"]) }?
+            .contains("true or false") == true)
+        #expect(errorMessage { try session.call(name: "update_project", arguments: ["name": " "]) }?
+            .contains("must not be empty") == true)
+        #expect(errorMessage { try session.call(name: "get_project", arguments: ["project": "nope"]) }?
+            .contains("No project named") == true)
+        // By name from anywhere.
+        let elsewhere = temp.session(cwd: temp.dir.path)
+        #expect(try jsonBody(try elsewhere.call(name: "get_project", arguments: ["project": "r"]))["name"] as? String == "r")
     }
 }
