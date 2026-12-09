@@ -87,7 +87,7 @@ struct ForemanCommands: Commands {
             let count = model.featureSelection.count
             Button(count > 1 ? "Execute \(count)" : "Execute") { model.executeSelection() }
                 .keyboardShortcut(.return, modifiers: [.command, .shift])
-                .disabled(count == 0)
+                .disabled(!model.canExecute(selection: model.featureSelection))
             Divider()
             Button("Reload") { model.reload() }
                 .keyboardShortcut("r")

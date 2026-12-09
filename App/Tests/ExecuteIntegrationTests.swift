@@ -25,6 +25,7 @@ import Testing
         let model = temp.model
         let p = try temp.addProject("repo")
         let f = try temp.store.createFeature(projectId: p, title: "Dark mode", status: .ready).key
+        model.reload()  // the model only offers Execute for features it has read
 
         model.requestExecute(featureIds: [f])
         try await eventually { launcher.openedSpecs.count == 1 }

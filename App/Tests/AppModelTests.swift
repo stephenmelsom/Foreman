@@ -24,8 +24,14 @@ final class TempModel {
 
     var store: FeatureStore { model.store }
 
+    /// A git that treats every folder as the top of its own repository (and no folder as a linked worktree).
+    static let everyFolderIsARepo: GitRunner = { arguments, directory in
+        arguments.last == "--show-toplevel" ? directory : nil
+    }
+
     func addProject(_ name: String, doneKind: DoneKind = .pr) throws -> Int64 {
-        let project = try model.addProject(at: dir.appendingPathComponent(name, isDirectory: true))
+        let project = try model.addProject(
+            at: dir.appendingPathComponent(name, isDirectory: true), git: Self.everyFolderIsARepo)
         if doneKind != project.doneKind {
             var edited = project
             edited.doneKind = doneKind
@@ -200,7 +206,8 @@ final class TempModel {
         let p = try temp.addProject("repo")
         #expect(model.sidebarSelection == .project(p), "adding a project selects it")
         #expect(throws: StoreError.self) {
-            try model.addProject(at: temp.dir.appendingPathComponent("repo/", isDirectory: true))
+            try model.addProject(
+                at: temp.dir.appendingPathComponent("repo/", isDirectory: true), git: TempModel.everyFolderIsARepo)
         }
         let f = try temp.store.createFeature(projectId: p, title: "f")
         model.reload()
