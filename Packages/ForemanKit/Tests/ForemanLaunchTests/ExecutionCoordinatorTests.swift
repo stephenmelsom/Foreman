@@ -440,4 +440,115 @@ import ForemanStore
         task.cancel()
         await task.value
     }
+
+    // MARK: - Stalled sessions
+
+    func sessionEndedNotes(_ featureId: Int64) throws -> [Note] {
+        try store.notes(featureId: featureId).filter { $0.body == ExecutionCoordinator.sessionEndedNote }
+    }
+
+    @Test func closingAnInProgressTerminalStallsAndNotesOnce() async throws {
+        let p = try project("Alpha")
+        let f = try store.createFeature(projectId: p.id!, title: "Thing", status: .ready).id!
+        try await coordinator.execute(featureId: f)
+        await coordinator.refreshLiveness()
+        let feature = try #require(try store.feature(id: f))
+        #expect(!coordinator.isStalled(feature))
+        #expect(try sessionEndedNotes(f).isEmpty)
+
+        await launcher.close("term-1")
+        await coordinator.refreshLiveness()
+        #expect(coordinator.isStalled(feature))
+        let notes = try sessionEndedNotes(f)
+        #expect(notes.count == 1)
+        #expect(notes.first?.author == "foreman")
+        #expect(notes.first?.kind == .note)
+        #expect(try store.runs(featureId: f).first?.endedAt != nil)
+
+        // Later polls, and a restarted app on the same database, don't write it again.
+        await coordinator.refreshLiveness()
+        await coordinator.refreshLiveness()
+        let restarted = ExecutionCoordinator(store: store, launcher: launcher, prChecker: prs)
+        #expect(!restarted.isStalled(feature), "unknown until the first poll")
+        await restarted.refreshLiveness()
+        #expect(restarted.isStalled(feature))
+        #expect(try sessionEndedNotes(f).count == 1)
+    }
+
+    @Test func resumeClearsStalledAndANewRunCanStallAgain() async throws {
+        let p = try project("Alpha")
+        let f = try store.createFeature(projectId: p.id!, title: "Thing", status: .ready).id!
+        try await coordinator.execute(featureId: f)
+        await launcher.close("term-1")
+        await coordinator.refreshLiveness()
+        let feature = try #require(try store.feature(id: f))
+        #expect(coordinator.isStalled(feature))
+
+        // While the resumed tab opens the feature is starting, not stalled, and a poll doesn't end the new run.
+        await launcher.holdOpens()
+        let resume = Task { try await coordinator.resume(featureId: f) }
+        try await waitUntil { await launcher.openCalls.count == 2 }
+        #expect(coordinator.isStarting(featureId: f))
+        #expect(!coordinator.isStalled(feature))
+        await coordinator.refreshLiveness()
+        #expect(!coordinator.isStalled(feature))
+        await launcher.releaseOpens()
+        try await resume.value
+        await coordinator.refreshLiveness()
+        #expect(coordinator.isLive(featureId: f))
+        #expect(!coordinator.isStalled(feature))
+        #expect(try sessionEndedNotes(f).count == 1)
+        #expect(try store.runs(featureId: f).last?.endedAt == nil)
+
+        // The resumed session's terminal closes too: one more note, for the new run.
+        await launcher.close("term-2")
+        await coordinator.refreshLiveness()
+        await coordinator.refreshLiveness()
+        #expect(coordinator.isStalled(feature))
+        #expect(try sessionEndedNotes(f).count == 2)
+    }
+
+    @Test func featuresThatReachedReviewOrDoneAreNotFlagged() async throws {
+        let p = try project("Alpha")
+        let reviewed = try store.createFeature(projectId: p.id!, title: "Reviewed", status: .ready).id!
+        let finished = try store.createFeature(projectId: p.id!, title: "Finished", status: .ready).id!
+        try await coordinator.execute(try coordinator.plan(featureIds: [reviewed, finished]))
+        try store.updateFeature(
+            id: reviewed, FeatureChange(status: .review, prUrl: "https://x/pull/1"), author: "claude")
+        try store.updateFeature(id: finished, FeatureChange(status: .done), author: "user", enforceContract: false)
+
+        await launcher.close("term-1")
+        await launcher.close("term-2")
+        await coordinator.refreshLiveness()
+        for id in [reviewed, finished] {
+            #expect(!coordinator.isStalled(try #require(try store.feature(id: id))))
+            #expect(try sessionEndedNotes(id).isEmpty)
+            #expect(try store.runs(featureId: id).first?.endedAt != nil, "the run still ends, silently")
+        }
+
+        // Sent back after its session ended: stalled (it needs a Resume), but the ended run isn't noted late.
+        try store.updateFeature(id: reviewed, FeatureChange(status: .inProgress), author: "user")
+        await coordinator.refreshLiveness()
+        #expect(coordinator.isStalled(try #require(try store.feature(id: reviewed))))
+        #expect(try sessionEndedNotes(reviewed).isEmpty)
+    }
+
+    @Test func failedLaunchIsNotNotedAndQueuedIsNotStalled() async throws {
+        let p = try project("Alpha", cap: 1)
+        let failed = try store.createFeature(projectId: p.id!, title: "Failed", status: .ready).id!
+        await launcher.setFailure(.notAuthorized)
+        await #expect(throws: LaunchError.notAuthorized) { try await coordinator.execute(featureId: failed) }
+        await launcher.setFailure(nil)
+        await coordinator.refreshLiveness()
+        // No terminal ever opened: the launch-failure note covers it, and no session ended.
+        #expect(try sessionEndedNotes(failed).isEmpty)
+        #expect(coordinator.isStalled(try #require(try store.feature(id: failed))))
+
+        // Queued behind another session: waiting for a slot, not stalled.
+        let busy = try store.createFeature(projectId: p.id!, title: "Busy", status: .ready).id!
+        try await coordinator.execute(featureId: busy)
+        try await coordinator.execute(try coordinator.plan(featureIds: [failed]))
+        #expect(coordinator.queue == [failed])
+        #expect(!coordinator.isStalled(try #require(try store.feature(id: failed))))
+    }
 }

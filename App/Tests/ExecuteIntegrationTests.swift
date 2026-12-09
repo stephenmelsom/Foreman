@@ -81,4 +81,46 @@ import Testing
         #expect(launcher.openedSpecs.count == 3)
         #expect(!model.isQueued(ids[2]))
     }
+
+    @Test func closedSessionStallsUntilResumeOrSendBack() async throws {
+        let (temp, launcher) = try makeModel()
+        let model = temp.model
+        let p = try temp.addProject("repo")
+        let f = try temp.store.createFeature(projectId: p, title: "Dark mode", status: .ready).key
+        model.reload()
+
+        model.requestExecute(featureIds: [f])
+        try await eventually { (try? temp.store.runs(featureId: f).first?.ghosttyTerminalId) != nil }
+        await model.coordinator.refreshLiveness()
+        model.reload()
+        func feature() throws -> Feature { try #require(model.feature(id: f)) }
+        #expect(!model.isStalled(try feature()))
+
+        let run = try #require(try temp.store.runs(featureId: f).first)
+        launcher.close(terminalId: try #require(run.ghosttyTerminalId))
+        await model.coordinator.refreshLiveness()
+        model.reload()
+        #expect(model.isStalled(try feature()))
+        #expect(model.canResume(f))
+        let ended = try temp.store.notes(featureId: f).filter { $0.body == ExecutionCoordinator.sessionEndedNote }
+        #expect(ended.map(\.author) == ["foreman"])
+
+        model.resume(featureId: f)
+        try await eventually { launcher.openedSpecs.count == 2 }
+        await model.coordinator.refreshLiveness()
+        model.reload()
+        #expect(model.isLive(f))
+        #expect(!model.isStalled(try feature()))
+
+        let resumed = try #require(try temp.store.runs(featureId: f).last?.ghosttyTerminalId)
+        launcher.close(terminalId: resumed)
+        await model.coordinator.refreshLiveness()
+        model.reload()
+        #expect(model.isStalled(try feature()))
+
+        model.sendBackToReady(featureId: f)
+        #expect(model.feature(id: f)?.status == .ready)
+        #expect(!model.isStalled(try feature()))
+        #expect(model.canExecute(f))
+    }
 }

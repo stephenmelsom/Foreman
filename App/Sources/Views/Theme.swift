@@ -37,6 +37,9 @@ enum Theme {
     static let live = Color.green
     /// Waiting in the Execute queue.
     static let queued = Color.orange
+    /// In progress, but its session ended.
+    static let stalled = Color.red
+    static let stalledBackground = Color.red.opacity(0.10)
     /// A note arrived in the last few minutes.
     static let activity = Color.accentColor
     /// Priority above normal.

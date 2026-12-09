@@ -19,6 +19,7 @@ struct FeatureListView: View {
                             projectName: showProject ? names[feature.projectId] : nil,
                             isLive: model.isLive(feature.key),
                             isQueued: model.isQueued(feature.key),
+                            isStalled: model.isStalled(feature),
                             hasActivity: model.hasRecentActivity(feature.key))
                     }
                 } header: {
@@ -101,6 +102,7 @@ struct FeatureRow: View {
     let projectName: String?
     let isLive: Bool
     let isQueued: Bool
+    let isStalled: Bool
     let hasActivity: Bool
 
     var body: some View {
@@ -130,6 +132,10 @@ struct FeatureRow: View {
             Spacer(minLength: 4)
             if isLive { TagBadge.live }
             if isQueued { TagBadge.queued }
+            if isStalled {
+                TagBadge.stalled
+                    .help("The session ended while the feature is in progress. Resume it, or send it back to Ready.")
+            }
             StatusPill(status: feature.status)
         }
         .padding(.vertical, 2)

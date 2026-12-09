@@ -49,4 +49,5 @@ struct TagBadge: View {
 
     static let live = TagBadge(title: "Live", systemImage: "terminal", color: Theme.live)
     static let queued = TagBadge(title: "Queued", systemImage: "clock", color: Theme.queued)
+    static let stalled = TagBadge(title: "Stalled", systemImage: "exclamationmark.triangle", color: Theme.stalled)
 }

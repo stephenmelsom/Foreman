@@ -243,6 +243,9 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
     /// Ghostty's stable terminal id, once the tab exists.
     public var ghosttyTerminalId: String?
     public var startedAt: Date
+    /// When the app first saw the run's terminal gone (`FeatureStore.endRun`). Nil while it is open, and for runs
+    /// whose terminal never opened or that were superseded before their end was seen.
+    public var endedAt: Date?
 
     public init(
         id: Int64? = nil,
@@ -251,7 +254,8 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
         worktreeName: String? = nil,
         workingDirectory: String,
         ghosttyTerminalId: String? = nil,
-        startedAt: Date = Date()
+        startedAt: Date = Date(),
+        endedAt: Date? = nil
     ) {
         self.id = id
         self.featureId = featureId
@@ -260,6 +264,7 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
         self.workingDirectory = workingDirectory
         self.ghosttyTerminalId = ghosttyTerminalId
         self.startedAt = startedAt
+        self.endedAt = endedAt
     }
 
     enum CodingKeys: String, CodingKey {
@@ -270,6 +275,7 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
         case workingDirectory = "working_directory"
         case ghosttyTerminalId = "ghostty_terminal_id"
         case startedAt = "started_at"
+        case endedAt = "ended_at"
     }
 }
 
