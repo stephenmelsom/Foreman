@@ -81,6 +81,10 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var doneChecklist: String
     /// Most live sessions bulk Execute runs at once for this project.
     public var maxParallel: Int
+    /// When a feature reaches `done` because its PR merged, remove its worktree (if clean and no session is open).
+    public var cleanUpOnMerge: Bool
+    /// Cleaning up a feature's worktree also deletes its local branch, when that branch is merged.
+    public var deleteMergedBranch: Bool
     public var createdAt: Date
 
     public static let defaultDoneChecklist = """
@@ -101,6 +105,8 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         doneKind: DoneKind = .pr,
         doneChecklist: String = Project.defaultDoneChecklist,
         maxParallel: Int = 4,
+        cleanUpOnMerge: Bool = false,
+        deleteMergedBranch: Bool = false,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -113,6 +119,8 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         self.doneKind = doneKind
         self.doneChecklist = doneChecklist
         self.maxParallel = maxParallel
+        self.cleanUpOnMerge = cleanUpOnMerge
+        self.deleteMergedBranch = deleteMergedBranch
         self.createdAt = createdAt
     }
 
@@ -124,6 +132,8 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         case doneKind = "done_kind"
         case doneChecklist = "done_checklist"
         case maxParallel = "max_parallel"
+        case cleanUpOnMerge = "clean_up_on_merge"
+        case deleteMergedBranch = "delete_merged_branch"
         case createdAt = "created_at"
     }
 }

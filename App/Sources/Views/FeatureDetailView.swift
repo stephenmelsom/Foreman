@@ -84,6 +84,12 @@ struct FeatureDetailView: View {
                 }
             }
 
+            if feature.status.isClosed, let path = model.worktreePath(detail) {
+                Section("Worktree") {
+                    WorktreeRow(model: model, detail: detail, path: path)
+                }
+            }
+
             Section("Runs") {
                 if detail.runs.isEmpty {
                     Text("Not executed yet.")
@@ -293,6 +299,49 @@ private struct BranchAndPRRows: View {
         let parts = url.pathComponents.filter { $0 != "/" }
         if parts.count >= 4, parts[2] == "pull" { return "\(parts[0])/\(parts[1])#\(parts[3])" }
         return url.absoluteString
+    }
+}
+
+/// The feature's worktree folder, and Clean Up Worktree once the feature is done or dropped.
+private struct WorktreeRow: View {
+    let model: AppModel
+    let detail: FeatureDetail
+    let path: String
+
+    private var id: Int64 { detail.feature.key }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Label((path as NSString).lastPathComponent, systemImage: "arrow.triangle.branch")
+                    .font(.body.monospaced())
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(path)
+                Button("Reveal in Finder", systemImage: "arrow.right.circle") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Reveal in Finder")
+                Spacer()
+                let refusal = model.worktreeCleanupRefusal(id)
+                Button("Clean Up Worktree", systemImage: "trash") { model.cleanUpWorktree(featureId: id) }
+                    .disabled(refusal != nil)
+                    .help(refusal ?? "Remove this worktree with git worktree remove")
+            }
+            Text(hint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var hint: String {
+        let branch = detail.project.deleteMergedBranch
+            ? "Its branch is deleted too, if merged."
+            : "Its branch is kept."
+        return "Clean Up removes the folder unless it has uncommitted changes or an open session. \(branch)"
     }
 }
 

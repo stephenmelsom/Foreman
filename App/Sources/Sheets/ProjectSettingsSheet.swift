@@ -38,6 +38,10 @@ struct ProjectSettingsSheet: View {
 
                 Section("Sessions") {
                     Toggle("Run each feature in its own worktree", isOn: $project.useWorktree)
+                    Toggle("Remove a feature's worktree when its PR merges", isOn: $project.cleanUpOnMerge)
+                        .help("Uncommitted changes keep it, and so does an open session until its terminal closes.")
+                    Toggle("Delete the local branch too, when merged", isOn: $project.deleteMergedBranch)
+                        .help("Applies to every worktree cleanup. git branch -d still refuses a branch it can't see merged.")
                     let global = model.settingLayers(feature: nil, projectId: nil)
                     LabeledContent("Model") {
                         ModelField(

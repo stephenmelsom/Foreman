@@ -27,14 +27,21 @@ final class TempStore {
             try store.addProject(Project(name: "Again", repoPath: temp.dir.path + "/repo"))
         }
 
+        #expect(!project.cleanUpOnMerge)
+        #expect(!project.deleteMergedBranch)
+
         var edited = project
         edited.maxParallel = 2
         edited.doneKind = .commit
+        edited.cleanUpOnMerge = true
+        edited.deleteMergedBranch = true
         try store.updateProject(edited)
         let fetched = try #require(try store.project(id: project.id!))
         #expect(fetched.maxParallel == 2)
         #expect(fetched.doneKind == .commit)
         #expect(fetched.doneChecklist == Project.defaultDoneChecklist)
+        #expect(fetched.cleanUpOnMerge)
+        #expect(fetched.deleteMergedBranch)
     }
 
     @Test func featuresSortByStatusThenPriority() throws {

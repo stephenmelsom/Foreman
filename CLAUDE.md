@@ -17,7 +17,9 @@ Claude Code sessions read and write the same database through the `foreman` plug
     - `GhosttyLauncher` (`TerminalLauncher`) drives Ghostty over AppleScript.
     - `BatchPlanner` decides what a bulk Execute starts, queues or skips.
     - `GitHubCLIStatusChecker` (`PRStatusChecker`) reads PR state through `gh`.
-    - `ExecutionCoordinator` is the app's single entry point for running features.
+    - `ExecutionCoordinator` is the app's single entry point for running features (and cleaning up their worktrees).
+    - `WorktreeCleaner` (+ `WorktreeGit`) finds and removes closed features' `.claude/worktrees/<name>`, never forced.
+      Tests use real worktrees of a temp repo (`TempRepo`), never the user's repos.
   - `ForemanMCPCore` + `foreman-mcp`: the stdio MCP server the plugin runs.
 - `App/Sources`: the SwiftUI app (macOS 26). `App/Tests`: Swift Testing (`@testable import Foreman`).
   - `Notifications/`: macOS notifications. `NotificationKind` lists the events (each has a Settings toggle);

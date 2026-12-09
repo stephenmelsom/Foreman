@@ -117,6 +117,12 @@ public final class FeatureStore: Sendable {
                     arguments: [model, effort?.rawValue, extra, id])
             }
         }
+        migrator.registerMigration("v4-worktree-cleanup") { db in
+            try db.alter(table: "projects") { t in
+                t.add(column: "clean_up_on_merge", .boolean).notNull().defaults(to: false)
+                t.add(column: "delete_merged_branch", .boolean).notNull().defaults(to: false)
+            }
+        }
         return migrator
     }
 

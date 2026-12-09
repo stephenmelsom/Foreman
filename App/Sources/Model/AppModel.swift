@@ -36,6 +36,7 @@ enum ActiveSheet: Identifiable, Equatable {
     case projectSettings(Int64)
     case bulkExecute(BatchPlan)
     case sendBack(Int64)
+    case cleanUpWorktrees(WorktreeCleanupPlan)
 
     var id: String {
         switch self {
@@ -43,6 +44,7 @@ enum ActiveSheet: Identifiable, Equatable {
         case .projectSettings(let id): "settings-\(id)"
         case .bulkExecute: "bulk"
         case .sendBack(let id): "send-back-\(id)"
+        case .cleanUpWorktrees(let plan): "clean-up-\(plan.projectId)"
         }
     }
 }
@@ -538,6 +540,78 @@ final class AppModel {
 
     func removeFromQueue(featureId: Int64) {
         coordinator.removeFromQueue(featureId: featureId)
+    }
+
+    // MARK: - Worktree cleanup
+
+    /// The feature's worktree folder (`<repo>/.claude/worktrees/<name>` of its latest run with one), if it exists.
+    func worktreePath(_ detail: FeatureDetail) -> String? {
+        guard let name = WorktreeCleaner.worktreeName(runs: detail.runs) else { return nil }
+        let path = WorktreeCleaner.path(repo: detail.project.repoPath, name: name)
+        return ClaudeCommand.directoryExists(path) ? path : nil
+    }
+
+    /// Whether the worktree of the feature's latest run still exists (the list's quick check; the detail uses
+    /// `worktreePath`).
+    func hasWorktree(_ featureId: Int64) -> Bool {
+        guard let name = latestRuns[featureId]?.worktreeName, !name.isEmpty, let feature = feature(id: featureId),
+            let project = project(id: feature.projectId)
+        else { return false }
+        return ClaudeCommand.directoryExists(WorktreeCleaner.path(repo: project.repoPath, name: name))
+    }
+
+    /// Why Clean Up Worktree can't run for the feature now, or nil if it can. Uncommitted changes are only found when
+    /// it runs (it reports them then).
+    func worktreeCleanupRefusal(_ featureId: Int64) -> String? {
+        guard let feature = feature(id: featureId) else { return "Feature #\(featureId) no longer exists." }
+        if !feature.status.isClosed { return "Only done or dropped features' worktrees are cleaned up." }
+        if hasSession(featureId) || isQueued(featureId) { return "Its session is still open. Close the terminal first." }
+        return nil
+    }
+
+    /// Removes the feature's worktree (`git worktree remove`, never forced). If Foreman keeps it, says why.
+    func cleanUpWorktree(featureId: Int64) {
+        if let refusal = worktreeCleanupRefusal(featureId) {
+            errorMessage = refusal
+            return
+        }
+        let coordinator = coordinator
+        Task { [weak self] in
+            do {
+                let report = try await coordinator.cleanUpWorktree(featureId: featureId)
+                if !report.removed { self?.errorMessage = report.summary }
+            } catch {
+                self?.errorMessage = error.localizedDescription
+            }
+            self?.reload()
+        }
+    }
+
+    /// Lists the project's done and dropped features that still have a worktree, then asks for confirmation
+    /// (`ActiveSheet.cleanUpWorktrees`).
+    func requestWorktreeCleanup(projectId: Int64) {
+        let coordinator = coordinator
+        Task { [weak self] in
+            do {
+                let plan = try await coordinator.planWorktreeCleanup(projectId: projectId)
+                self?.activeSheet = .cleanUpWorktrees(plan)
+            } catch {
+                self?.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// Removes the plan's removable worktrees (each checked again first). Says which were kept after all, and why.
+    func cleanUpWorktrees(_ plan: WorktreeCleanupPlan) {
+        let coordinator = coordinator
+        Task { [weak self] in
+            let reports = await coordinator.cleanUpWorktrees(plan)
+            let kept = reports.filter { !$0.removed }
+            if !kept.isEmpty {
+                self?.errorMessage = kept.map { "#\($0.id): \($0.summary)" }.joined(separator: "\n\n")
+            }
+            self?.reload()
+        }
     }
 
     /// Runs a coordinator action, shows its error, and reloads afterwards.
