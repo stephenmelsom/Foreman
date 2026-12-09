@@ -1,0 +1,16 @@
+{
+  "description": "Briefs sessions that Foreman started on a feature ($FOREMAN_FEATURE_ID): the feature, its definition of done and its latest notes.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh\"",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

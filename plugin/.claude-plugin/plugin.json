@@ -1,0 +1,9 @@
+{
+  "name": "foreman",
+  "version": "0.1.0",
+  "description": "Read and update Foreman features (the local Mac app's feature tracker) from Claude Code: an MCP server, a skill on the feature lifecycle, and a SessionStart briefing for sessions Foreman starts.",
+  "author": {
+    "name": "Foreman"
+  },
+  "keywords": ["foreman", "features", "tracking", "workflow"]
+}
