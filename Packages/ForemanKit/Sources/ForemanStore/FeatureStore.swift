@@ -338,15 +338,20 @@ public final class FeatureStore: Sendable {
     /// Records that run `runId`'s terminal is gone, once: if the run is already marked ended (by an earlier poll, or
     /// another app instance) nothing is written and nil is returned. Otherwise sets `endedAt` and, if the feature is
     /// still `in_progress`, adds a `note` by `author` with `body` in the same transaction, and returns that note.
+    /// If it isn't, the note is `otherwise` (none if nil).
     @discardableResult
-    public func endRun(runId: Int64, at date: Date = Date(), author: String, noteIfInProgress body: String) throws -> Note? {
+    public func endRun(
+        runId: Int64, at date: Date = Date(), author: String, noteIfInProgress body: String,
+        otherwise: String? = nil
+    ) throws -> Note? {
         try dbPool.write { db in
             try db.execute(
                 sql: "UPDATE runs SET ended_at = ? WHERE id = ? AND ended_at IS NULL", arguments: [date, runId])
             guard db.changesCount > 0, let run = try Run.fetchOne(db, key: runId),
-                let feature = try Feature.fetchOne(db, key: run.featureId), feature.status == .inProgress
+                let feature = try Feature.fetchOne(db, key: run.featureId),
+                let text = feature.status == .inProgress ? body : otherwise
             else { return nil }
-            var note = Note(featureId: run.featureId, author: author, kind: .note, body: body, createdAt: date)
+            var note = Note(featureId: run.featureId, author: author, kind: .note, body: text, createdAt: date)
             try note.insert(db)
             return note
         }

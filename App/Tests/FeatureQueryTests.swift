@@ -1,3 +1,4 @@
+import ForemanLaunch
 import ForemanStore
 import Foundation
 import Testing
@@ -108,5 +109,17 @@ import Testing
         let override = AppConfiguration.fromProcess(arguments: defaults, environment: ["FOREMAN_FAKES": "yes"])
         #expect(override.useFakes)
         #expect(!override.backgroundRefresh, "an explicit flag wins")
+    }
+
+    @Test func liveConfigurationRoutesBetweenTmuxAndGhostty() throws {
+        let launcher = try #require(AppConfiguration.live.makeLauncher(databasePath: "/tmp/x.db") as? RoutingLauncher)
+        let tmux = try #require(launcher.tmux as? TmuxLauncher)
+        #expect(tmux.server?.socketName.hasPrefix("foreman-") == true, "a non-default database gets its own socket")
+        #expect(launcher.ghostty is GhosttyLauncher)
+
+        let defaults = try #require(UserDefaults(suiteName: "foreman-tests-\(UUID().uuidString)"))
+        #expect(LauncherSettings.kind(defaults) == (LauncherSettings.tmuxExecutable != nil ? .tmux : .ghostty))
+        defaults.set("ghostty", forKey: LauncherSettings.kindKey)
+        #expect(LauncherSettings.kind(defaults) == .ghostty)
     }
 }

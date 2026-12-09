@@ -6,7 +6,7 @@ import Observation
 public enum CoordinatorError: Error, Sendable, Equatable, LocalizedError {
     /// The feature has never been executed, so there's nothing to resume.
     case noRun(featureId: Int64)
-    /// The feature has no open terminal to focus.
+    /// The feature has no session to focus (or send to, or read).
     case notLive(featureId: Int64)
     /// The feature already has a live session, or one is starting.
     case alreadyRunning(featureId: Int64)
@@ -20,9 +20,9 @@ public enum CoordinatorError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .noRun(let id): "Feature #\(id) has never been executed."
-        case .notLive(let id): "Feature #\(id) has no open terminal."
+        case .notLive(let id): "Feature #\(id) has no session."
         case .alreadyRunning(let id):
-            "Feature #\(id) is already running in Ghostty (or starting). Use Focus to bring its terminal forward."
+            "Feature #\(id) is already running (or starting). Use Focus to bring its terminal forward."
         case .closed(let id, let status):
             "Feature #\(id) is \(status.title.lowercased()). Move it back to Ready before executing it."
         case .untrustedWorkspace(let path):
@@ -54,7 +54,8 @@ public enum CoordinatorEvent: Sendable, Equatable {
 /// PR state refresh. Owns no UI; the app observes it.
 ///
 /// Execute for one feature: make a session UUID, insert a `Run`, set the status to `in_progress` if it was
-/// `idea`/`ready` (author `foreman`), open the tab, store its terminal id on the run.
+/// `idea`/`ready` (author `foreman`), start the session (a detached tmux session or a Ghostty tab, as the launcher
+/// decides), store its terminal id on the run.
 @MainActor
 @Observable
 public final class ExecutionCoordinator {
@@ -73,8 +74,10 @@ public final class ExecutionCoordinator {
     public private(set) var queuedSettings: [Int64: SessionSettings] = [:]
     /// The app's global defaults (Settings), read at every start.
     public var globalSettings: @MainActor () -> SessionSettings = { .none }
-    /// Terminal ids Ghostty reported at the last `refreshLiveness()` (plus the ones opened since).
+    /// Live terminal ids the launcher reported at the last `refreshLiveness()` (plus the ones opened since).
     public private(set) var liveTerminalIds: Set<String> = []
+    /// How ended terminals exited, where the launcher knows (tmux), as of the last `refreshLiveness()`.
+    public private(set) var terminalExits: [String: TerminalExit] = [:]
     /// The last error from a background refresh, for the UI to show.
     public var lastError: String?
     /// Every feature's most recent run, as of the last `refreshLiveness()` (plus the ones started since).
@@ -186,10 +189,11 @@ public final class ExecutionCoordinator {
         let spec = LaunchSpec(
             featureId: 0, tabTitle: ClaudeCommand.sanitize("Trust \(project.name)"),
             workingDirectory: project.repoPath, commandLine: "claude", environment: [:])
-        _ = try await launcher.open([spec], newWindow: false)
+        try await launcher.openForUser(spec)
     }
 
-    /// Starts `plan.toStart` (one new Ghostty window when there are two or more, else a tab) and queues `plan.toQueue`.
+    /// Starts `plan.toStart` (for Ghostty tabs: one new window when there are two or more, else a tab) and queues
+    /// `plan.toQueue`.
     /// Features of `toStart` that are live, starting or closed by now are left out.
     ///
     /// - Parameter settings: the batch's overrides, for every feature that doesn't set them itself (queued ones too,
@@ -314,7 +318,7 @@ public final class ExecutionCoordinator {
         for spec in specs where !opened.contains(spec.featureId) {
             _ = try? store.addNote(
                 featureId: spec.featureId, author: Self.author, kind: .note,
-                body: "\(action) failed: Foreman couldn't open the Ghostty tab. \(reason)")
+                body: "\(action) failed: Foreman couldn't start the session. \(reason)")
         }
         throw failure
     }
@@ -339,9 +343,30 @@ public final class ExecutionCoordinator {
 
     /// Focuses the feature's live terminal.
     public func focus(featureId: Int64) async throws {
+        try await launcher.focus(terminalId: try terminalId(featureId: featureId))
+    }
+
+    /// Types `text` into the feature's session and presses Return (tmux sessions only).
+    public func send(text: String, featureId: Int64) async throws {
+        try await launcher.send(text: text, to: try terminalId(featureId: featureId))
+    }
+
+    /// The last `lines` lines of the feature's session (tmux sessions only; for an ended one, its last screen, while
+    /// tmux keeps it).
+    public func recentOutput(featureId: Int64, lines: Int) async throws -> String {
+        try await launcher.recentOutput(terminalId: try terminalId(featureId: featureId), lines: lines)
+    }
+
+    /// Whether the feature's latest session can be read and written to (it runs in tmux).
+    public func supportsSessionIO(featureId: Int64) -> Bool {
+        latestRuns[featureId]?.ghosttyTerminalId.map(TmuxLauncher.isSessionId) ?? false
+    }
+
+    /// The terminal id of the feature's latest run.
+    private func terminalId(featureId: Int64) throws -> String {
         let run = try latestRuns[featureId] ?? store.runs(featureId: featureId).last
         guard let terminal = run?.ghosttyTerminalId else { throw CoordinatorError.notLive(featureId: featureId) }
-        try await launcher.focus(terminalId: terminal)
+        return terminal
     }
 
     public func removeFromQueue(featureId: Int64) {
@@ -351,15 +376,18 @@ public final class ExecutionCoordinator {
 
     // MARK: - Refresh
 
-    /// Asks Ghostty which terminals exist, then starts queued features whose project has a free slot.
-    /// A slot frees when a session's terminal closes or its feature reaches `review`.
+    /// Asks the launcher which of the latest runs' terminals are live, then starts queued features whose project has
+    /// a free slot. A slot frees when a session ends (its tab closes, or its claude exits) or its feature reaches
+    /// `review`.
     public func refreshLiveness() async {
         do {
             let generation = launchGeneration
-            let ids = try await launcher.liveTerminalIds()
-            // A launch finished while Ghostty was answering: its new terminals may be missing from `ids`. Keep them
-            // (closed ones drop out at the next poll) rather than under-count the live sessions.
-            if generation == launchGeneration { liveTerminalIds = ids } else { liveTerminalIds.formUnion(ids) }
+            let candidates = Set(try store.latestRuns().values.compactMap(\.ghosttyTerminalId))
+            let poll = try await launcher.poll(candidates: candidates)
+            // A launch finished while the launcher was answering: its new terminals may be missing from the poll.
+            // Keep them (closed ones drop out at the next poll) rather than under-count the live sessions.
+            if generation == launchGeneration { liveTerminalIds = poll.live } else { liveTerminalIds.formUnion(poll.live) }
+            terminalExits = poll.exits.filter { !liveTerminalIds.contains($0.key) }
             latestRuns = try store.latestRuns()
             livenessKnown = true
         } catch {
@@ -372,19 +400,24 @@ public final class ExecutionCoordinator {
     }
 
     /// Marks every latest run whose terminal opened and is gone now as ended (`FeatureStore.endRun`), which notes
-    /// `sessionEndedNote` on features still `in_progress`. The store only does this once per run, so later polls (or
-    /// a restarted app) write nothing more. Each note written is also reported as `CoordinatorEvent.sessionEnded`.
+    /// `sessionEndedNote` on features still `in_progress`. When the launcher knows how claude exited (tmux), that note
+    /// says so, and a feature in any other status gets a `Session ended: …` note with it. The store only does this
+    /// once per run, so later polls (or a restarted app) write nothing more. Each in-progress note is also reported
+    /// as `CoordinatorEvent.sessionEnded`.
     private func recordEndedRuns() {
         for (featureId, run) in latestRuns.sorted(by: { $0.key < $1.key }) {
             guard let runId = run.id, run.endedAt == nil, let terminal = run.ghosttyTerminalId,
                 !liveTerminalIds.contains(terminal), !starting.contains(featureId)
             else { continue }
             let now = Date()
+            let exit = terminalExits[terminal]
             do {
                 let note = try store.endRun(
-                    runId: runId, at: now, author: Self.author, noteIfInProgress: Self.sessionEndedNote)
+                    runId: runId, at: now, author: Self.author,
+                    noteIfInProgress: exit.map { "\(Self.sessionEndedNote) (\($0.summary))." } ?? Self.sessionEndedNote,
+                    otherwise: exit.map { "Session ended: \($0.summary)." })
                 latestRuns[featureId]?.endedAt = now
-                if note != nil { onEvent?(.sessionEnded(featureId: featureId)) }
+                if let note, note.body.hasPrefix(Self.sessionEndedNote) { onEvent?(.sessionEnded(featureId: featureId)) }
             } catch {
                 // Retried at the next poll.
                 lastError = "#\(featureId): \(error.localizedDescription)"
@@ -488,12 +521,14 @@ public final class ExecutionCoordinator {
 
     // MARK: - Worktree cleanup
 
-    /// Features a session holds: their latest run's terminal is open (Ghostty is asked now; a terminal the last poll
-    /// saw counts too), or they are starting or queued. Throws if Ghostty can't be asked.
+    /// Features a session holds: their latest run's terminal is open (the launcher is asked now; a terminal the last
+    /// poll saw counts too), or they are starting or queued. Throws if the launcher can't be asked.
     private func sessionFeatureIds() async throws -> Set<Int64> {
-        let live = try await launcher.liveTerminalIds().union(liveTerminalIds)
+        let runs = try store.latestRuns()
+        let candidates = Set(runs.values.compactMap(\.ghosttyTerminalId))
+        let live = try await launcher.poll(candidates: candidates).live.union(liveTerminalIds)
         var ids = starting.union(queue)
-        for (featureId, run) in try store.latestRuns() {
+        for (featureId, run) in runs {
             if let terminal = run.ghosttyTerminalId, live.contains(terminal) { ids.insert(featureId) }
         }
         return ids

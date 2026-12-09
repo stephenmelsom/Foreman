@@ -2,9 +2,10 @@
 
 # Foreman
 
-A local Mac app for tracking feature work across repos. Features live in a SQLite database. **Execute** opens a
-Ghostty tab running `claude --dangerously-skip-permissions` on a feature, and bulk Execute opens many at once.
-Claude Code sessions read and write the same database through the `foreman` plugin's MCP server.
+A local Mac app for tracking feature work across repos. Features live in a SQLite database. **Execute** starts
+`claude --dangerously-skip-permissions` on a feature in a detached tmux session (or, if Settings say so, a Ghostty
+tab), and bulk Execute starts many at once. **Focus** shows a session in a single Ghostty viewer tab. Claude Code
+sessions read and write the same database through the `foreman` plugin's MCP server.
 
 ## Layout
 - `Packages/ForemanKit`: the headless engine. Run `swift test` here.
@@ -14,7 +15,10 @@ Claude Code sessions read and write the same database through the `foreman` plug
     `~/Library/Application Support/Foreman/foreman.db`.
   - `ForemanLaunch`:
     - `ClaudeCommand` builds the claude command lines.
-    - `GhosttyLauncher` (`TerminalLauncher`) drives Ghostty over AppleScript.
+    - `TerminalLauncher` implementations: `TmuxLauncher` runs sessions on Foreman's own tmux server (`-L foreman`,
+      config `TmuxConfig`) and shows them through one viewer tab; `GhosttyLauncher` drives Ghostty over AppleScript
+      (tabs, and the viewer); `RoutingLauncher` sends new sessions to the one Settings pick and everything else by
+      terminal id (`foreman-<id>` is tmux, a UUID is Ghostty).
     - `BatchPlanner` decides what a bulk Execute starts, queues or skips.
     - `GitHubCLIStatusChecker` (`PRStatusChecker`) reads PR state through `gh`.
     - `ExecutionCoordinator` is the app's single entry point for running features (and cleaning up their worktrees).
@@ -46,7 +50,8 @@ Claude Code sessions read and write the same database through the `foreman` plug
 - **Tests**:
   - Use Swift Testing (`import Testing`), with real assertions, not just "doesn't crash".
   - Use temp-file databases only (`FeatureStore(path:)` on a temp dir); never touch the real database.
-  - Never drive the real Ghostty or `gh` in a test: use fakes of `TerminalLauncher` / `PRStatusChecker`.
+  - Never drive the real Ghostty or `gh` in a test: use fakes of `TerminalLauncher` / `PRStatusChecker`. Real tmux
+    is fine, only on a throwaway socket (`TmuxSandbox`, killed when the test ends), never `-L foreman`.
 - **Builds by several agents at once**: give each agent its own build dir, `swift test --scratch-path .build/<name>`
   and `xcodebuild … -derivedDataPath .build/xcode-<name>`.
 

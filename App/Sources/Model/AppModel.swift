@@ -153,7 +153,8 @@ final class AppModel {
             if configuration.seedDemo { try DemoSeeder.seedIfEmpty(store) }
         #endif
         return AppModel(
-            store: store, launcher: configuration.makeLauncher(), prChecker: configuration.makePRChecker(),
+            store: store, launcher: configuration.makeLauncher(databasePath: store.path),
+            prChecker: configuration.makePRChecker(),
             configuration: configuration)
     }
 
@@ -531,6 +532,17 @@ final class AppModel {
 
     func focus(featureId: Int64) {
         run { try await $0.focus(featureId: featureId) }
+    }
+
+    /// Whether the feature's latest session runs in tmux, so its screen can be previewed (and Focus works on it
+    /// after claude exits, while tmux keeps the pane).
+    func hasSessionPreview(_ featureId: Int64) -> Bool {
+        simulatedLiveIds == nil && coordinator.supportsSessionIO(featureId: featureId)
+    }
+
+    /// The last lines of the feature's tmux session, or nil if there is none (any more).
+    func recentOutput(featureId: Int64, lines: Int) async -> String? {
+        try? await coordinator.recentOutput(featureId: featureId, lines: lines)
     }
 
     /// Opens plain `claude` in the project's repo so the user can accept Claude Code's trust dialog.

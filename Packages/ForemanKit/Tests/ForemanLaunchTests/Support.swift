@@ -58,8 +58,21 @@ actor FakeLauncher: TerminalLauncher {
         failAfter = after
     }
 
-    /// The user closed the tab.
-    func close(_ terminalId: String) { live.remove(terminalId) }
+    /// How closed terminals exited, reported by `poll` (as tmux would).
+    private(set) var exits: [String: TerminalExit] = [:]
+    /// The candidates of every `poll`.
+    private(set) var pollCandidates: [Set<String>] = []
+
+    /// The user closed the tab (or, with `exit`, its claude exited and the launcher saw how).
+    func close(_ terminalId: String, exit: TerminalExit? = nil) {
+        live.remove(terminalId)
+        if let exit { exits[terminalId] = exit }
+    }
+
+    func poll(candidates: Set<String>) async throws -> TerminalPoll {
+        pollCandidates.append(candidates)
+        return TerminalPoll(live: try await liveTerminalIds(), exits: exits)
+    }
 
     func open(_ specs: [LaunchSpec], newWindow: Bool) async throws -> [LaunchedTerminal] {
         openCalls.append(OpenCall(specs: specs, newWindow: newWindow))

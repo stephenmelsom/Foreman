@@ -533,6 +533,39 @@ import ForemanStore
         #expect(try sessionEndedNotes(reviewed).isEmpty)
     }
 
+    @Test func aKnownExitStatusIsNotedOnceWhateverTheStatus() async throws {
+        let p = try project("Alpha")
+        let working = try store.createFeature(projectId: p.id!, title: "Working", status: .ready).id!
+        let reviewed = try store.createFeature(projectId: p.id!, title: "Reviewed", status: .ready).id!
+        try await coordinator.execute(try coordinator.plan(featureIds: [working, reviewed]))
+        try store.updateFeature(id: reviewed, FeatureChange(status: .review, prUrl: "https://x/pull/1"), author: "claude")
+        await coordinator.refreshLiveness()
+        #expect(await launcher.pollCandidates.last == ["term-1", "term-2"], "it asks about the latest runs' terminals")
+
+        await launcher.close("term-1", exit: TerminalExit(status: 1))
+        await launcher.close("term-2", exit: TerminalExit(status: 0))
+        await coordinator.refreshLiveness()
+        await coordinator.refreshLiveness()
+
+        #expect(coordinator.isStalled(try #require(try store.feature(id: working))))
+        #expect(coordinator.terminalExits["term-1"] == TerminalExit(status: 1))
+        let workingNotes = try store.notes(featureId: working).filter { $0.kind == .note }.map(\.body)
+        #expect(workingNotes == ["Session ended while in progress (claude exited with status 1)."])
+        let reviewedNotes = try store.notes(featureId: reviewed).filter { $0.kind == .note }.map(\.body)
+        #expect(reviewedNotes == ["Session ended: claude exited with status 0."])
+    }
+
+    @Test func sendAndRecentOutputUseTheLatestRunsTerminal() async throws {
+        let p = try project("Alpha")
+        let f = try store.createFeature(projectId: p.id!, title: "Thing", status: .ready).id!
+        await #expect(throws: CoordinatorError.notLive(featureId: f)) { try await coordinator.send(text: "hi", featureId: f) }
+        try await coordinator.execute(featureId: f)
+        #expect(!coordinator.supportsSessionIO(featureId: f), "term-1 isn't a tmux session")
+        await #expect(throws: LaunchError.unsupported("Reading a session's output")) {
+            try await coordinator.recentOutput(featureId: f, lines: 10)
+        }
+    }
+
     @Test func failedLaunchIsNotNotedAndQueuedIsNotStalled() async throws {
         let p = try project("Alpha", cap: 1)
         let failed = try store.createFeature(projectId: p.id!, title: "Failed", status: .ready).id!

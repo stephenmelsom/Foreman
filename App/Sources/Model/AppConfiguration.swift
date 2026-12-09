@@ -5,7 +5,8 @@ import Foundation
 /// How the app wires its dependencies. Release builds always use the real launcher, checker and refresh.
 ///
 /// Debug builds read these launch arguments (`open … --args -ForemanFakes YES`) or environment variables:
-/// - `-ForemanFakes YES` / `FOREMAN_FAKES=1`: use `FakeLauncher` and `FakePRStatusChecker` instead of Ghostty and `gh`.
+/// - `-ForemanFakes YES` / `FOREMAN_FAKES=1`: use `FakeLauncher` and `FakePRStatusChecker` instead of tmux/Ghostty
+///   and `gh`.
 /// - `-ForemanBackgroundRefresh YES|NO` / `FOREMAN_BACKGROUND_REFRESH=1|0`: run `coordinator.runBackgroundRefresh()`.
 /// - `-ForemanSimulateLiveness YES|NO` / `FOREMAN_SIMULATE_LIVENESS=1|0`: treat in-progress features that have a run
 ///   as live instead of asking `coordinator.isLive`, so the UI can show live rows without the coordinator.
@@ -59,11 +60,11 @@ struct AppConfiguration: Sendable {
         return config
     }
 
-    func makeLauncher() -> any TerminalLauncher {
+    func makeLauncher(databasePath: String = DatabaseLocation.path()) -> any TerminalLauncher {
         #if DEBUG
             if useFakes { return FakeLauncher() }
         #endif
-        return GhosttyLauncher()
+        return LauncherSettings.makeLauncher(databasePath: databasePath)
     }
 
     func makePRChecker() -> any PRStatusChecker {

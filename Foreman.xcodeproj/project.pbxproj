@@ -28,6 +28,7 @@
 		7E5960A8364DA400C6762002 /* NotificationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E66BE5532DD7A98A39BBFFB5 /* NotificationController.swift */; };
 		889AD32F47F09D1627B65B8C /* ForemanLaunch in Frameworks */ = {isa = PBXBuildFile; productRef = E170687DC70BFE756F128861 /* ForemanLaunch */; };
 		8ABEB03F826E71EC9988C29E /* FeatureDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A86989F14E4816A75B1EF548 /* FeatureDetailView.swift */; };
+		9F676F6E237DEFE9FE8EEC33 /* LauncherSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 148D57C1A85D14893CC228D7 /* LauncherSettings.swift */; };
 		A9F228D4BF2319D0569566D3 /* Badges.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5484FA6D659A15F28665E93 /* Badges.swift */; };
 		AF19D2412AA06F57F73C33C1 /* AppConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78D93C30EC54B2464F33714D /* AppConfiguration.swift */; };
 		B4A35BEDF946C86685F2AD31 /* ForemanStore in Frameworks */ = {isa = PBXBuildFile; productRef = F6E44767FE132ED916FAB835 /* ForemanStore */; };
@@ -59,6 +60,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		148D57C1A85D14893CC228D7 /* LauncherSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LauncherSettings.swift; sourceTree = "<group>"; };
 		251BCA74D481E858166AEA0F /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		2A8B2956510A5F3637CC2082 /* ForemanApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForemanApp.swift; sourceTree = "<group>"; };
 		3A9D7BEC75382618E1F4E98D /* EditDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditDraftTests.swift; sourceTree = "<group>"; };
@@ -146,6 +148,7 @@
 				5C1C36F29F85C5DC039AF6CF /* AppModel.swift */,
 				831C05DAB4340530358A92AA /* EditDraft.swift */,
 				D94A9C83130293F6D401C50C /* FeatureQuery.swift */,
+				148D57C1A85D14893CC228D7 /* LauncherSettings.swift */,
 			);
 			path = Model;
 			sourceTree = "<group>";
@@ -350,6 +353,7 @@
 				FFB4B0A8CA265572C5A0208E /* FeatureNotification.swift in Sources */,
 				4F10F50D053077260CA88C35 /* FeatureQuery.swift in Sources */,
 				FB320162FEA76B887F6A1F4B /* ForemanApp.swift in Sources */,
+				9F676F6E237DEFE9FE8EEC33 /* LauncherSettings.swift in Sources */,
 				C3401A9575A349C75F8E6C04 /* ModelField.swift in Sources */,
 				D89B48179B07337C04F6C398 /* MultiSelectionView.swift in Sources */,
 				09636C6A5690D41866538CBA /* NewFeatureSheet.swift in Sources */,
