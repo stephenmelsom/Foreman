@@ -373,8 +373,9 @@ struct FeatureDetailOutput: Encodable {
         let doneKind: String
         let model: String?
         let effort: ClaudeEffort?
+        let subagents: SubagentPolicy?
         enum CodingKeys: String, CodingKey {
-            case id, name, model, effort
+            case id, name, model, effort, subagents
             case repoPath = "repo_path"
             case doneKind = "done_kind"
         }
@@ -391,7 +392,7 @@ struct FeatureDetailOutput: Encodable {
         project = ProjectInfo(
             id: detail.project.id ?? 0, name: detail.project.name, repoPath: detail.project.repoPath,
             doneKind: detail.project.doneKind.rawValue, model: detail.project.model,
-            effort: detail.project.effort)
+            effort: detail.project.effort, subagents: detail.project.subagents)
         doneContract = detail.contract.markdown
         notes = detail.notes
         runs = detail.runs

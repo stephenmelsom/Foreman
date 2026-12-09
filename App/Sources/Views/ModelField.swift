@@ -7,12 +7,15 @@ enum AppSettings {
     static let defaultModelKey = "ForemanDefaultModel"
     /// The global default `--effort` (Settings), a `ClaudeEffort` raw value. Blank: claude's own default.
     static let defaultEffortKey = "ForemanDefaultEffort"
+    /// The global default subagent policy (Settings), a `SubagentPolicy.storageValue`. Blank: unset (allowed).
+    static let defaultSubagentsKey = "ForemanDefaultSubagents"
 
     /// The global defaults, as Execute applies them.
     static func globalSettings(_ defaults: UserDefaults = .standard) -> SessionSettings {
         SessionSettings(
             model: defaults.string(forKey: defaultModelKey),
-            effort: (try? ClaudeEffort.parse(defaults.string(forKey: defaultEffortKey))) ?? nil)
+            effort: (try? ClaudeEffort.parse(defaults.string(forKey: defaultEffortKey))) ?? nil,
+            subagents: (try? SubagentPolicy.parse(defaults.string(forKey: defaultSubagentsKey))) ?? nil)
     }
 }
 

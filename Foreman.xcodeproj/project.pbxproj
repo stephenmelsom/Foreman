@@ -34,6 +34,7 @@
 		A9F228D4BF2319D0569566D3 /* Badges.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5484FA6D659A15F28665E93 /* Badges.swift */; };
 		AF19D2412AA06F57F73C33C1 /* AppConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78D93C30EC54B2464F33714D /* AppConfiguration.swift */; };
 		B4A35BEDF946C86685F2AD31 /* ForemanStore in Frameworks */ = {isa = PBXBuildFile; productRef = F6E44767FE132ED916FAB835 /* ForemanStore */; };
+		BAF931383A260587325D70A7 /* SubagentField.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2F3F3EA7F5A56D63E6390E8 /* SubagentField.swift */; };
 		C3401A9575A349C75F8E6C04 /* ModelField.swift in Sources */ = {isa = PBXBuildFile; fileRef = 870E6782872729D636B29CFA /* ModelField.swift */; };
 		CC976DADE282F1F0C93C2B44 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 88A7112F3109BD5D3DF19996 /* AppIcon.icon */; };
 		D43F5569A0AF2D5477988E74 /* FeatureListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD0B1F17E2875E29DE33E23B /* FeatureListView.swift */; };
@@ -100,6 +101,7 @@
 		DC5C30D5E2F9CD533CCBF3B6 /* SessionSettingsAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSettingsAppTests.swift; sourceTree = "<group>"; };
 		DD76F181D1EF58EFDD1AAA86 /* AppModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelTests.swift; sourceTree = "<group>"; };
 		DE6106B9F8A51C54B0393225 /* NotificationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationTests.swift; sourceTree = "<group>"; };
+		E2F3F3EA7F5A56D63E6390E8 /* SubagentField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubagentField.swift; sourceTree = "<group>"; };
 		E66BE5532DD7A98A39BBFFB5 /* NotificationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationController.swift; sourceTree = "<group>"; };
 		E6BA78E04AFF076AA771787B /* Foreman.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Foreman.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		EBBBB110E396266EDF817BD1 /* FeatureQueryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureQueryTests.swift; sourceTree = "<group>"; };
@@ -142,6 +144,7 @@
 				795B2570A393E6FDDAA25191 /* RootView.swift */,
 				251BCA74D481E858166AEA0F /* SettingsView.swift */,
 				646C74EA38AC832BD4A458C9 /* SidebarView.swift */,
+				E2F3F3EA7F5A56D63E6390E8 /* SubagentField.swift */,
 				ED620DDB9D60BF747377105C /* Theme.swift */,
 			);
 			path = Views;
@@ -394,6 +397,7 @@
 				F7EAE477470A052437F9A169 /* SendBackSheet.swift in Sources */,
 				060D6E831BADA37980E82EAE /* SettingsView.swift in Sources */,
 				FF7E5610B27EE772E3FF961F /* SidebarView.swift in Sources */,
+				BAF931383A260587325D70A7 /* SubagentField.swift in Sources */,
 				E4EFD4447990CE4A47EFF651 /* Theme.swift in Sources */,
 				0E5634720779F9FB05ACB035 /* UserNotificationsNotifier.swift in Sources */,
 				221EC4CBD29DE18C7648FD15 /* WorktreeCleanupSheet.swift in Sources */,

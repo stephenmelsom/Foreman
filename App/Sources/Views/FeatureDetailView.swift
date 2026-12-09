@@ -73,6 +73,17 @@ struct FeatureDetailView: View {
                         effort: effortBinding,
                         placeholder: inheritedPrompt(layers.effort, below: .feature, describe: \.rawValue))
                 }
+                LabeledContent("Subagents") {
+                    SubagentPolicyField(
+                        policy: feature.subagents,
+                        placeholder: inheritedPrompt(layers.subagents, below: .feature, describe: \.summary),
+                        knownTypes: { [model, project = detail.project] in model.knownAgentTypes(project: project) }
+                    ) { [model, featureId] policy in
+                        model.updateFeature(
+                            id: featureId, FeatureChange(subagents: policy, clearSubagents: policy == nil))
+                    }
+                }
+                .help(effectiveSubagentsHelp(layers.subagents))
                 BranchAndPRRows(feature: feature)
             }
 
@@ -152,6 +163,12 @@ struct FeatureDetailView: View {
         Binding(
             get: { feature.status },
             set: { model.setStatus(featureId: featureId, to: $0) })
+    }
+
+    /// "Execute starts this feature with subagents: Off (from Project default)."
+    private func effectiveSubagentsHelp(_ layers: SettingLayers<SubagentPolicy>) -> String {
+        guard let winner = layers.winner else { return "Execute starts this feature with subagents allowed (no flags)." }
+        return "Execute starts this feature with subagents: \(winner.value.summary) (from \(winner.level.title))."
     }
 
     private var effortBinding: Binding<ClaudeEffort?> {
@@ -460,14 +477,16 @@ private struct RunRow: View {
                 .buttonStyle(.borderless)
                 .help("Copy session id")
             }
-            let settings = [run.model, run.effort.map { "\($0.rawValue) effort" }].compactMap(\.self)
+            let settings = [
+                run.model, run.effort.map { "\($0.rawValue) effort" }, SubagentPolicyText.short(run.subagents),
+            ].compactMap(\.self)
             Label(
                 settings.isEmpty ? "Claude's defaults" : settings.joined(separator: " · "),
                 systemImage: "cpu"
             )
             .font(.caption)
             .foregroundStyle(.secondary)
-            .help("The --model and --effort this session started with. Resume keeps them.")
+            .help("The --model, --effort and subagent policy this session started with. Resume keeps them.")
             if let worktree = run.worktreeName {
                 Label(worktree, systemImage: "arrow.triangle.branch")
                     .font(.caption)

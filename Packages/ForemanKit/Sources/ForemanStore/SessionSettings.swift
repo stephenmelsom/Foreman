@@ -72,15 +72,18 @@ public struct SessionSettings: Sendable, Hashable, Codable {
     public var model: String?
     /// `--effort`. Nil: unset.
     public var effort: ClaudeEffort?
+    /// Which subagents the session may start. Nil: unset (no flags, as `.allowed`).
+    public var subagents: SubagentPolicy?
 
-    public init(model: String? = nil, effort: ClaudeEffort? = nil) {
+    public init(model: String? = nil, effort: ClaudeEffort? = nil, subagents: SubagentPolicy? = nil) {
         self.model = ClaudeModel.normalise(model)
         self.effort = effort
+        self.subagents = subagents
     }
 
     public static let none = SessionSettings()
 
-    public var isEmpty: Bool { model == nil && effort == nil }
+    public var isEmpty: Bool { model == nil && effort == nil && subagents == nil }
 
     /// Each setting resolved independently through `SettingLayers`: feature > batch > project > global.
     public static func resolve(
@@ -92,21 +95,25 @@ public struct SessionSettings: Sendable, Hashable, Codable {
                 .resolved,
             effort: SettingLayers(
                 feature: feature.effort, batch: batch.effort, project: project.effort, global: global.effort
+            ).resolved,
+            subagents: SettingLayers(
+                feature: feature.subagents, batch: batch.subagents, project: project.subagents,
+                global: global.subagents
             ).resolved)
     }
 }
 
 extension Project {
     /// The project's defaults for its sessions.
-    public var sessionSettings: SessionSettings { SessionSettings(model: model, effort: effort) }
+    public var sessionSettings: SessionSettings { SessionSettings(model: model, effort: effort, subagents: subagents) }
 }
 
 extension Feature {
     /// The feature's own overrides.
-    public var sessionSettings: SessionSettings { SessionSettings(model: model, effort: effort) }
+    public var sessionSettings: SessionSettings { SessionSettings(model: model, effort: effort, subagents: subagents) }
 }
 
 extension Run {
     /// What the session was started with.
-    public var sessionSettings: SessionSettings { SessionSettings(model: model, effort: effort) }
+    public var sessionSettings: SessionSettings { SessionSettings(model: model, effort: effort, subagents: subagents) }
 }

@@ -11,14 +11,29 @@ struct BulkExecuteSheet: View {
     /// The batch's overrides: they apply to every feature that doesn't set its own.
     @State private var batchModel = ""
     @State private var batchEffort: ClaudeEffort?
+    @State private var batchSubagents: SubagentPolicy?
 
-    private var batch: SessionSettings { SessionSettings(model: batchModel, effort: batchEffort) }
+    private var batch: SessionSettings {
+        SessionSettings(model: batchModel, effort: batchEffort, subagents: batchSubagents)
+    }
 
-    /// The model and effort the feature will run with, e.g. "opus · high".
+    /// The model, effort and subagent policy the feature will run with, e.g. "opus · high effort · subagents off".
     private func settingsSummary(_ feature: Feature) -> String? {
         let layers = model.settingLayers(feature: feature, projectId: feature.projectId, batch: batch)
-        let parts = [layers.model.resolved, layers.effort.resolved.map { "\($0.rawValue) effort" }].compactMap(\.self)
+        let parts = [
+            layers.model.resolved, layers.effort.resolved.map { "\($0.rawValue) effort" },
+            SubagentPolicyText.short(layers.subagents.resolved),
+        ].compactMap(\.self)
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// The known subagent types of every project in the batch.
+    private func batchAgentTypes() -> [String] {
+        let ids = Set((plan.toStart + plan.toQueue).map(\.projectId))
+        var seen = Set<String>()
+        return ids.sorted().compactMap { model.project(id: $0) }
+            .flatMap { model.knownAgentTypes(project: $0) }
+            .filter { seen.insert($0.lowercased()).inserted }
     }
 
     var body: some View {
@@ -32,6 +47,12 @@ struct BulkExecuteSheet: View {
                         }
                         LabeledContent("Effort") {
                             EffortPicker(effort: $batchEffort, placeholder: "Each feature's own")
+                        }
+                        LabeledContent("Subagents") {
+                            SubagentPolicyField(
+                                policy: batchSubagents, placeholder: "Each feature's own", live: true,
+                                knownTypes: batchAgentTypes
+                            ) { batchSubagents = $0 }
                         }
                     } header: {
                         Text("For This Batch")

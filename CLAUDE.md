@@ -11,10 +11,12 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
 - `Packages/ForemanKit`: the headless engine. Run `swift test` here.
   - `ForemanStore`: the GRDB models (`Project`, `Feature`, `Note`, `Run`), migrations, `FeatureStore`,
     `DoneContract` and `ChangeWatcher`. `SessionSettings` + `SettingLayers` hold the per-session settings (model,
-    effort) and their layering, feature > batch > project > global. Add new per-session settings there. Database: `DatabaseLocation.path()`, which is `$FOREMAN_DB` or
-    `~/Library/Application Support/Foreman/foreman.db`.
+    effort, `SubagentPolicy`) and their layering, feature > batch > project > global. Add new per-session settings
+    there. `CustomAgents` validates a project's `--agents` JSON. Database: `DatabaseLocation.path()`, which is
+    `$FOREMAN_DB` or `~/Library/Application Support/Foreman/foreman.db`.
   - `ForemanLaunch`:
-    - `ClaudeCommand` builds the claude command lines.
+    - `ClaudeCommand` builds the claude command lines. `AgentCatalog` lists the subagent types Foreman knows (built-in,
+      custom, `.claude/agents` files), which a `SubagentPolicy.only` denies when it doesn't list them.
     - `TerminalLauncher` implementations: `TmuxLauncher` runs sessions on Foreman's own tmux server (`-L foreman`,
       config `TmuxConfig`) and shows them through one viewer tab; `GhosttyLauncher` drives Ghostty over AppleScript
       (tabs, and the viewer); `RoutingLauncher` sends new sessions to the one Settings pick and everything else by
