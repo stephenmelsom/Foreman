@@ -305,6 +305,60 @@ struct TmuxLauncherTests {
         #expect(await box.viewer.openCalls.map(\.newWindow) == [true])
     }
 
+    @Test func closeKillsLiveAndDeadSessionsAndIgnoresGoneOnes() async throws {
+        let box = try TmuxSandbox()
+        _ = try await box.launcher.open(
+            [box.spec(1, "cat"), box.spec(2, "zsh -f -c 'exit 0'"), box.spec(3, "cat")], newWindow: false)
+        try await box.eventually("the second command ended") {
+            try await box.launcher.poll(candidates: []).exits["foreman-2"] == TerminalExit(status: 0)
+        }
+
+        try await box.launcher.close(terminalId: "foreman-1")
+        try await box.launcher.close(terminalId: "foreman-2")
+
+        let poll = try await box.launcher.poll(candidates: [])
+        #expect(poll.live == ["foreman-3"])
+        #expect(poll.exits.isEmpty, "the dead pane is gone too")
+        #expect(try await box.tmux("list-sessions", "-F", "#{session_name}") == "foreman-3\n")
+        try await box.launcher.close(terminalId: "foreman-1")  // Already gone.
+        try await box.launcher.close(terminalId: "foreman-3")
+        try await box.launcher.close(terminalId: "foreman-3")  // No server left.
+        #expect(try await box.launcher.poll(candidates: []) == TerminalPoll(live: []))
+    }
+
+    @Test func closingTheSessionTheViewerShowsMovesItToAnother() async throws {
+        let box = try TmuxSandbox()
+        _ = try await box.launcher.open([box.spec(1, "cat"), box.spec(2, "cat")], newWindow: false)
+        let client = try box.attachClient(session: "foreman-1")
+        defer { client.terminate() }
+        try await box.eventually("the client attached") {
+            try await box.tmux("list-clients", "-F", "#{client_session}") == "foreman-1\n"
+        }
+
+        try await box.launcher.close(terminalId: "foreman-1")
+
+        try await box.eventually("the viewer moved on") {
+            try await box.tmux("list-clients", "-F", "#{client_session}") == "foreman-2\n"
+        }
+    }
+
+    @Test func withTabPerSessionClosingDetachesTheSessionsOwnTab() async throws {
+        let box = try TmuxSandbox(tabPerSession: true)
+        _ = try await box.launcher.open([box.spec(1, "cat"), box.spec(2, "cat")], newWindow: false)
+        let client = try box.attachClient(session: "foreman-1")
+        defer { client.terminate() }
+        try await box.eventually("the client attached") {
+            try await box.tmux("list-clients", "-F", "#{client_session}") == "foreman-1\n"
+        }
+
+        try await box.launcher.close(terminalId: "foreman-1")
+
+        try await box.eventually("its tab detached rather than showing foreman-2") {
+            try await box.tmux("list-clients").isEmpty
+        }
+        #expect(try await box.launcher.poll(candidates: []).live == ["foreman-2"])
+    }
+
     @Test func withoutTmuxExecuteFailsClearlyAndNothingIsLive() async throws {
         let viewer = FakeViewer()
         let launcher = TmuxLauncher(
@@ -312,6 +366,7 @@ struct TmuxLauncherTests {
         let spec = LaunchSpec(featureId: 1, tabTitle: "x", workingDirectory: "/", commandLine: "cat", environment: [:])
         await #expect(throws: LaunchError.tmuxNotInstalled) { try await launcher.open([spec], newWindow: false) }
         #expect(try await launcher.poll(candidates: ["foreman-1"]) == TerminalPoll(live: []))
+        try await launcher.close(terminalId: "foreman-1")
         #expect(LaunchError.tmuxNotInstalled.errorDescription?.contains("brew install tmux") == true)
     }
 }
@@ -463,6 +518,14 @@ struct TmuxLogicTests {
         let poll = try await router.poll(candidates: ["foreman-1", "term-2"])
         #expect(poll.live == ["term-2"])
         #expect(await ghostty.pollCandidates == [["term-2"]])
+    }
+
+    @Test func closeGoesToTheSessionsOwnLauncher() async throws {
+        _ = try await ghostty.open([spec(1)], newWindow: false)
+        try await router.close(terminalId: "foreman-4")
+        try await router.close(terminalId: "term-1")
+        #expect(await tmux.closedIds == ["foreman-4"])
+        #expect(await ghostty.closedIds == ["term-1"])
     }
 
     @Test func trustTabsAlwaysOpenInGhostty() async throws {

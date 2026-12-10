@@ -517,6 +517,34 @@ final class TempRepo {
         #expect(try store.notes(featureId: f.id!).last?.body == "Removed worktree \(f.worktreeName).")
     }
 
+    /// A tmux session idle at its prompt is closed, so the worktree goes in the next poll.
+    @Test func mergeClosesAnIdleTmuxSessionThenCleansUp() async throws {
+        await launcher.useTmuxIds()
+        let transcripts = FakeTranscripts(in: temp.dir)
+        coordinator.usageReader = transcripts.reader
+        let p = try project(cleanUpOnMerge: true)
+        let (f, path) = try await liveFeature(p, status: .review)
+        let run = try #require(try store.runs(featureId: f.id!).last)
+        try transcripts.write(sessionId: run.sessionId, idle: true)
+        let url = "https://github.com/o/r/pull/4"
+        try store.updateFeature(id: f.id!, FeatureChange(prUrl: url), author: "user")
+        await prs.set(url, .merged)
+
+        await coordinator.refreshPRStates()
+        #expect(coordinator.pendingCleanups == [f.id!])
+        #expect(repo.exists(path))
+
+        await coordinator.refreshLiveness()
+
+        #expect(await launcher.closedIds == [run.ghosttyTerminalId!])
+        #expect(!repo.exists(path))
+        #expect(coordinator.pendingCleanups.isEmpty)
+        #expect(try store.notes(featureId: f.id!).suffix(2).map(\.body) == [
+            "Closed its session: the feature is done and claude was idle at its prompt.",
+            "Removed worktree \(f.worktreeName).",
+        ])
+    }
+
     @Test func aPendingCleanupIsDroppedIfTheFeatureIsReopened() async throws {
         let p = try project(cleanUpOnMerge: true)
         let (f, path) = try await liveFeature(p, status: .review)

@@ -27,8 +27,13 @@
             state.withLock { $0.sent.append(text) }
         }
 
-        func close(terminalId: String) {
+        /// The user closed the terminal's tab.
+        func closeTab(_ terminalId: String) {
             _ = state.withLock { $0.live.remove(terminalId) }
+        }
+
+        func close(terminalId: String) async throws {
+            closeTab(terminalId)
         }
 
         func open(_ specs: [LaunchSpec], newWindow: Bool) async throws -> [LaunchedTerminal] {

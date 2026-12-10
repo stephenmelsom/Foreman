@@ -20,7 +20,7 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
     - `TerminalLauncher` implementations: `TmuxLauncher` runs sessions on Foreman's own tmux server (`-L foreman`,
       config `TmuxConfig`) and shows them through one viewer tab; `GhosttyLauncher` drives Ghostty over AppleScript
       (tabs, and the viewer); `RoutingLauncher` sends new sessions to the one Settings pick and everything else by
-      terminal id (`foreman-<id>` is tmux, a UUID is Ghostty).
+      terminal id (`foreman-<id>` is tmux, a UUID is Ghostty). `TerminalLauncher.close` ends a session (tmux only).
     - `BatchPlanner` decides what a bulk Execute starts, queues or skips.
     - `GitHubCLIStatusChecker` (`PRStatusChecker`) reads PR state, checks rollup, review decision, mergeability and
       base branch through `gh` (counting checks with `GitHubCLIMerger.checks`). `ExecutionCoordinator.refreshPRStates`
@@ -41,7 +41,10 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
     - `ExecutionCoordinator` is the app's single entry point for running features (and cleaning up their worktrees).
       `runBackgroundRefresh` polls liveness, PRs, pending merges and usage, each at its `refreshIntervals()` interval
       (`RefreshIntervals`, read every tick; the app's come from Settings ▸ Polling via `RefreshSettings`), and
-      `refreshNow(_:)` runs one loop at its next tick, never concurrently with itself.
+      `refreshNow(_:)` runs one loop at its next tick, never concurrently with itself. Each liveness poll also closes
+      the tmux sessions of `done`/`dropped` features (`closeFinishedSessions`): dead ones at once, live ones once their
+      transcript shows claude idle at its prompt (never without a `usageReader`), which also frees a waiting
+      cleanup-on-merge.
     - `ExecutionCoordinator.answer` saves a `user` note with `reply_to` for a question note, then types it into the session
       with `TerminalLauncher.send` (tmux only). "Needs You" is `FeatureStore.openQuestions`.
     - `WorktreeCleaner` (+ `WorktreeGit`) finds and removes closed features' `.claude/worktrees/<name>`, never forced.
