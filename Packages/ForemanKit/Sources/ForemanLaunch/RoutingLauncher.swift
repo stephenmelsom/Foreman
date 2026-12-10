@@ -75,6 +75,10 @@ public final class RoutingLauncher: TerminalLauncher {
         try await owner(of: terminalId).recentOutput(terminalId: terminalId, lines: lines)
     }
 
+    public func close(terminalId: String) async throws {
+        try await owner(of: terminalId).close(terminalId: terminalId)
+    }
+
     /// Always a Ghostty tab: it's for the user to type into now.
     public func openForUser(_ spec: LaunchSpec) async throws {
         try await ghostty.openForUser(spec)

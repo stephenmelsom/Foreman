@@ -87,6 +87,20 @@ actor FakeLauncher: TerminalLauncher {
         if let exit { exits[terminalId] = exit }
     }
 
+    /// Every `close(terminalId:)`: the sessions Foreman ended.
+    private(set) var closedIds: [String] = []
+    /// Thrown by `close(terminalId:)` while set.
+    private var closeFailure: LaunchError?
+    func setCloseFailure(_ error: LaunchError?) { closeFailure = error }
+
+    /// Foreman ended the session: it is gone, dead pane and all.
+    func close(terminalId: String) async throws {
+        if let closeFailure { throw closeFailure }
+        closedIds.append(terminalId)
+        live.remove(terminalId)
+        exits[terminalId] = nil
+    }
+
     func poll(candidates: Set<String>) async throws -> TerminalPoll {
         pollCandidates.append(candidates)
         return TerminalPoll(live: try await liveTerminalIds(), exits: exits)
@@ -119,6 +133,25 @@ actor FakeLauncher: TerminalLauncher {
         liveIdCalls += 1
         if holdingLiveIds { await withCheckedContinuation { liveIdWaiters.append($0) } }
         return answer
+    }
+}
+
+/// A temp Claude Code `projects` directory, for `TranscriptUsageReader.activity`.
+struct FakeTranscripts {
+    let root: URL
+    var reader: TranscriptUsageReader { TranscriptUsageReader(projectsDirectory: root) }
+
+    init(in dir: URL) { root = dir.appendingPathComponent("projects") }
+
+    /// Writes session `sessionId`'s transcript so it reads as idle at its prompt, or mid-turn.
+    func write(sessionId: String, idle: Bool) throws {
+        func record(_ type: String, stop: String? = nil) -> String {
+            let reason = stop.map { #","stop_reason":"\#($0)""# } ?? ""
+            return #"{"type":"\#(type)","message":{"content":[{"type":"text","text":"x"}]\#(reason)}}"# + "\n"
+        }
+        let url = root.appendingPathComponent("-repo/\(sessionId).jsonl")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((record("user") + record("assistant", stop: idle ? "end_turn" : "tool_use")).utf8).write(to: url)
     }
 }
 

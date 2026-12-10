@@ -319,6 +319,18 @@ public final class TmuxLauncher: TerminalLauncher {
         _ = try await viewer.open([spec], newWindow: false)
     }
 
+    /// Kills the session, live or dead. With `tabPerSession` its clients are detached first, so the session's own tab
+    /// exits rather than moving to another session; the single viewer instead moves on (`detach-on-destroy off`),
+    /// and closes once no session is left. A session (or server) that is already gone is not an error.
+    public func close(terminalId: String) async throws {
+        guard let server, try await panes(server)[terminalId] != nil else { return }
+        if tabPerSession() {
+            _ = try? await server.check(["detach-client", "-s", "=\(terminalId)"])
+            _ = state.withLock { $0.sessionTabs.removeValue(forKey: terminalId) }
+        }
+        _ = try await server.check(["kill-session", "-t", "=\(terminalId)"])
+    }
+
     // MARK: - Input and output
 
     /// Pastes `text` into the session's pane (through a tmux buffer, so any text arrives byte for byte; bracketed if

@@ -557,9 +557,9 @@ public final class ExecutionCoordinator {
         }
     }
 
-    /// Asks the launcher which of the latest runs' terminals are live, then starts queued features whose project has
-    /// a free slot. A slot frees when a session ends (its tab closes, or its claude exits) or its feature reaches
-    /// `review`.
+    /// Asks the launcher which of the latest runs' terminals are live, closes the tmux sessions of closed features
+    /// (`closeFinishedSessions`), then starts queued features whose project has a free slot. A slot frees when a
+    /// session ends (its tab closes, or its claude exits) or its feature reaches `review`.
     public func refreshLiveness() async {
         do {
             let generation = launchGeneration
@@ -575,9 +575,56 @@ public final class ExecutionCoordinator {
             lastError = error.localizedDescription
             return
         }
+        await closeFinishedSessions()
         recordEndedRuns()
         await drainQueue()
         await runPendingCleanups()
+    }
+
+    /// Kills the tmux sessions of `done` and `dropped` features, so they don't pile up on the server or keep a merged
+    /// feature's worktree: a dead one (its claude exited) at once, a live one once its transcript shows claude idle at
+    /// its prompt. One still in a turn, or whose transcript can't be read (or with no `usageReader`), waits for a
+    /// later poll. Ghostty tabs are left alone. Runs before `recordEndedRuns`, which then ends the killed runs.
+    private func closeFinishedSessions() async {
+        let candidates = latestRuns.filter { _, run in
+            guard let terminal = run.ghosttyTerminalId, TmuxLauncher.isSessionId(terminal) else { return false }
+            return liveTerminalIds.contains(terminal) || terminalExits[terminal] != nil
+        }
+        guard !candidates.isEmpty else { return }
+        for (featureId, run) in candidates.sorted(by: { $0.key < $1.key }) {
+            guard let terminal = run.ghosttyTerminalId, let status = closedStatus(featureId) else { continue }
+            let live = liveTerminalIds.contains(terminal)
+            if live {
+                guard let usageReader else { continue }
+                let sessionId = run.sessionId
+                let activity = await Task.detached(priority: .utility) { usageReader.activity(sessionId: sessionId) }.value
+                // The feature may have been reopened or run again while the transcript was read.
+                guard activity == .idle, closedStatus(featureId) == status,
+                    latestRuns[featureId]?.ghosttyTerminalId == terminal
+                else { continue }
+            }
+            do {
+                try await launcher.close(terminalId: terminal)
+            } catch {
+                // Retried at the next poll.
+                lastError = "#\(featureId): \(error.localizedDescription)"
+                continue
+            }
+            guard live else { continue }
+            liveTerminalIds.remove(terminal)
+            _ = try? store.addNote(
+                featureId: featureId, author: Self.author, kind: .note,
+                body: "Closed its session: the feature is \(status.title.lowercased()) and claude was idle at its prompt.")
+        }
+    }
+
+    /// The feature's status if it is `done` or `dropped` and nothing is starting it or waiting to tell its session
+    /// something.
+    private func closedStatus(_ featureId: Int64) -> FeatureStatus? {
+        guard !starting.contains(featureId), !queue.contains(featureId), queuedPrompts[featureId] == nil,
+            let status = try? store.feature(id: featureId)?.status, status.isClosed
+        else { return nil }
+        return status
     }
 
     /// Marks every latest run whose terminal opened and is gone now as ended (`FeatureStore.endRun`), which notes
@@ -1039,7 +1086,8 @@ public final class ExecutionCoordinator {
     }
 
     /// After a merge moved the feature to done: cleans up its worktree if the project says so. While a session of it
-    /// is open (or Ghostty can't be asked) it waits in `pendingCleanups` instead.
+    /// is open (or Ghostty can't be asked) it waits in `pendingCleanups` instead; `closeFinishedSessions` ends a tmux
+    /// one once its claude is idle.
     private func cleanUpAfterMerge(featureId: Int64) async {
         guard let detail = try? store.detail(featureId: featureId), detail.project.cleanUpOnMerge,
             let name = WorktreeCleaner.worktreeName(runs: detail.runs),
@@ -1050,7 +1098,7 @@ public final class ExecutionCoordinator {
             if pendingCleanups.insert(featureId).inserted, sessions.error == nil {
                 _ = try? store.addNote(
                     featureId: featureId, author: Self.author, kind: .note,
-                    body: "Worktree \(name) is kept while its session is open; Foreman removes it once the terminal closes.")
+                    body: "Worktree \(name) is kept while its session is open; Foreman removes it once the session ends.")
             }
             return
         }

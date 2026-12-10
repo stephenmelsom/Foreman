@@ -70,6 +70,9 @@ public protocol TerminalLauncher: Sendable {
     /// Opens a terminal the user sees straight away (a Ghostty tab), for an interactive one-off such as Claude Code's
     /// trust dialog. Not a session: nothing tracks it. Default: `open([spec], newWindow: false)`.
     func openForUser(_ spec: LaunchSpec) async throws
+    /// Ends the terminal's session and closes what shows it. One that is already gone is not an error. Default:
+    /// unsupported.
+    func close(terminalId: String) async throws
 }
 
 extension TerminalLauncher {
@@ -87,6 +90,10 @@ extension TerminalLauncher {
 
     public func openForUser(_ spec: LaunchSpec) async throws {
         _ = try await open([spec], newWindow: false)
+    }
+
+    public func close(terminalId: String) async throws {
+        throw LaunchError.unsupported("Closing a session")
     }
 
     /// `send(text:to:pressEnter: true)`.

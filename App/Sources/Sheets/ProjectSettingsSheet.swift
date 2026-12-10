@@ -44,7 +44,9 @@ struct ProjectSettingsSheet: View {
                 Section("Sessions") {
                     Toggle("Run each feature in its own worktree", isOn: $project.useWorktree)
                     Toggle("Remove a feature's worktree when its PR merges", isOn: $project.cleanUpOnMerge)
-                        .help("Uncommitted changes keep it, and so does an open session until its terminal closes.")
+                        .help(
+                            "Uncommitted changes keep it, and so does an open session until it ends. Foreman ends a "
+                                + "tmux session once its claude is idle at the prompt.")
                     Toggle("Delete the local branch too, when merged", isOn: $project.deleteMergedBranch)
                         .help("Applies to every worktree cleanup. git branch -d still refuses a branch it can't see merged.")
                     Toggle("Send back when checks fail or changes are requested", isOn: $project.sendBackOnFailure)

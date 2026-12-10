@@ -44,7 +44,7 @@ import Testing
         #expect(model.isLive(f))
         #expect(model.runningCount == 1)
 
-        launcher.close(terminalId: run.ghosttyTerminalId!)
+        launcher.closeTab(run.ghosttyTerminalId!)
         await model.coordinator.refreshLiveness()
         #expect(!model.isLive(f))
     }
@@ -76,7 +76,7 @@ import Testing
         // Closing one session frees a slot: the queued feature starts.
         await model.coordinator.refreshLiveness()
         let firstRun = try #require(try temp.store.runs(featureId: ids[0]).first)
-        launcher.close(terminalId: try #require(firstRun.ghosttyTerminalId))
+        launcher.closeTab(try #require(firstRun.ghosttyTerminalId))
         await model.coordinator.refreshLiveness()
         #expect(launcher.openedSpecs.count == 3)
         #expect(!model.isQueued(ids[2]))
@@ -97,7 +97,7 @@ import Testing
         #expect(!model.isStalled(try feature()))
 
         let run = try #require(try temp.store.runs(featureId: f).first)
-        launcher.close(terminalId: try #require(run.ghosttyTerminalId))
+        launcher.closeTab(try #require(run.ghosttyTerminalId))
         await model.coordinator.refreshLiveness()
         model.reload()
         #expect(model.isStalled(try feature()))
@@ -113,7 +113,7 @@ import Testing
         #expect(!model.isStalled(try feature()))
 
         let resumed = try #require(try temp.store.runs(featureId: f).last?.ghosttyTerminalId)
-        launcher.close(terminalId: resumed)
+        launcher.closeTab(resumed)
         await model.coordinator.refreshLiveness()
         model.reload()
         #expect(model.isStalled(try feature()))
@@ -146,7 +146,7 @@ import Testing
         model.errorMessage = nil
 
         // Ended: resumed on the note.
-        launcher.close(terminalId: try #require(try temp.store.runs(featureId: f).first?.ghosttyTerminalId))
+        launcher.closeTab(try #require(try temp.store.runs(featureId: f).first?.ghosttyTerminalId))
         model.setStatus(featureId: f, to: .review)
         model.sendBack(featureId: f, note: "use the system accent")
         try await eventually { launcher.openedSpecs.count == 2 }

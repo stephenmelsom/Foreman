@@ -327,7 +327,7 @@ final class TempDefaults {
         #expect(notifier.posted.isEmpty)
 
         let run = try #require(try temp.store.runs(featureId: ids[0]).first)
-        launcher.close(terminalId: try #require(run.ghosttyTerminalId))
+        launcher.closeTab(try #require(run.ghosttyTerminalId))
         await model.coordinator.refreshLiveness()
         #expect(notifier.posted.map(\.kind) == [.sessionEnded, .queuedStarted])
         #expect(notifier.posted.map(\.featureId) == [ids[0], ids[1]])
@@ -343,7 +343,7 @@ final class TempDefaults {
         model.reload()
         try await model.coordinator.execute(featureId: f)
 
-        launcher.close(terminalId: try #require(try temp.store.runs(featureId: f).last?.ghosttyTerminalId))
+        launcher.closeTab(try #require(try temp.store.runs(featureId: f).last?.ghosttyTerminalId))
         await model.coordinator.refreshLiveness()
         await model.coordinator.refreshLiveness()
         let stalled = FeatureNotification(
@@ -366,7 +366,7 @@ final class TempDefaults {
         for (enabled, total) in [(true, 2), (false, 2)] {
             defaults.defaults.set(enabled, forKey: NotificationKind.sessionEnded.defaultsKey)
             try await model.coordinator.resume(featureId: f)
-            launcher.close(terminalId: try #require(try temp.store.runs(featureId: f).last?.ghosttyTerminalId))
+            launcher.closeTab(try #require(try temp.store.runs(featureId: f).last?.ghosttyTerminalId))
             await model.coordinator.refreshLiveness()
             #expect(notifier.posted.count == total)
         }
