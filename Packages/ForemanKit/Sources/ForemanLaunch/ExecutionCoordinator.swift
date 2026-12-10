@@ -80,10 +80,13 @@ public final class ExecutionCoordinator {
 
     /// Feature ids waiting for a free slot, in start order. In memory only: lost when the app quits.
     public private(set) var queue: [Int64] = []
-    /// The bulk Execute overrides (model, effort) of queued features that had any, applied when they start.
+    /// The bulk Execute overrides (model, effort, subagents) of queued features that had any, applied when they start.
     public private(set) var queuedSettings: [Int64: SessionSettings] = [:]
     /// The app's global defaults (Settings), read at every start.
     public var globalSettings: @MainActor () -> SessionSettings = { .none }
+    /// The agent types found for a repo (`AgentCatalog.discover`), read at every start and resume, so a
+    /// `SubagentPolicy.only` denies those it doesn't list. None by default; the app reads the real ones.
+    public var discoverAgents: @MainActor (_ repoPath: String) -> [String] = { _ in [] }
     /// Live terminal ids the launcher reported at the last `refreshLiveness()` (plus the ones opened since).
     public private(set) var liveTerminalIds: Set<String> = []
     /// How ended terminals exited, where the launcher knows (tmux), as of the last `refreshLiveness()`.
@@ -277,7 +280,7 @@ public final class ExecutionCoordinator {
             let worktree = project.useWorktree ? try previousWorktreeName(featureId: id) ?? feature.worktreeName : nil
             let spec = ClaudeCommand.start(
                 feature: feature, project: project, sessionId: UUID(), databasePath: store.path, worktreeName: worktree,
-                batch: batch, global: global)
+                batch: batch, global: global, discoveredAgents: discoverAgents(project.repoPath))
             let run = try store.addRun(
                 Run(
                     featureId: id,
@@ -285,7 +288,8 @@ public final class ExecutionCoordinator {
                     worktreeName: worktree,
                     workingDirectory: project.repoPath,
                     model: spec.settings.model,
-                    effort: spec.settings.effort))
+                    effort: spec.settings.effort,
+                    subagents: spec.settings.subagents))
             if feature.status == .idea || feature.status == .ready {
                 try store.updateFeature(id: id, FeatureChange(status: .inProgress), author: Self.author)
             }
@@ -347,10 +351,13 @@ public final class ExecutionCoordinator {
         }
         starting.insert(featureId)
         defer { starting.remove(featureId) }
-        let spec = ClaudeCommand.resume(run: last, feature: detail.feature, project: detail.project, databasePath: store.path)
+        let spec = ClaudeCommand.resume(
+            run: last, feature: detail.feature, project: detail.project, databasePath: store.path,
+            discoveredAgents: discoverAgents(detail.project.repoPath))
         let run = try store.addRun(
             Run(featureId: featureId, sessionId: last.sessionId, worktreeName: last.worktreeName,
-                workingDirectory: spec.workingDirectory, model: spec.settings.model, effort: spec.settings.effort))
+                workingDirectory: spec.workingDirectory, model: spec.settings.model, effort: spec.settings.effort,
+                subagents: spec.settings.subagents))
         latestRuns[featureId] = run
         try await launch([spec], newWindow: false, runs: [featureId: run], action: "Resume")
     }

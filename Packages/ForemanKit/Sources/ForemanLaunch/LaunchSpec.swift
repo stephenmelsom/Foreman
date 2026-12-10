@@ -14,8 +14,8 @@ public struct LaunchSpec: Sendable, Hashable {
     /// The session's variables: `FOREMAN_FEATURE_ID`, `FOREMAN_SESSION_ID` and `FOREMAN_DB`. Informational: the
     /// command line sets them on claude only (`env …`); the terminal doesn't get them.
     public var environment: [String: String]
-    /// The `--model` / `--effort` on the command line (the model sanitized); unset ones aren't passed. Recorded on the
-    /// `Run`.
+    /// The `--model` / `--effort` on the command line (the model sanitized), and the subagent policy its options
+    /// apply; unset ones aren't passed. Recorded on the `Run`.
     public var settings: SessionSettings
 
     public init(

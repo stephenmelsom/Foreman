@@ -25,34 +25,39 @@ public enum ClaudeCommand {
 
     /// `settings` with its model sanitized (and dropped if that leaves nothing).
     static func launchable(_ settings: SessionSettings) -> SessionSettings {
-        SessionSettings(model: settings.model.map(sanitize), effort: settings.effort)
+        SessionSettings(model: settings.model.map(sanitize), effort: settings.effort, subagents: settings.subagents)
     }
 
-    /// `env FOREMAN_…=… claude <extra> [--model <model>] [--effort <effort>] --dangerously-skip-permissions
-    /// [--worktree <name>] -n '<name>' --session-id <uuid> '<prompt>'` in `project.repoPath`.
+    /// `env FOREMAN_…=… claude <extra> [--model <model>] [--effort <effort>] [<agent options>]
+    /// --dangerously-skip-permissions [--worktree <name>] -n '<name>' --session-id <uuid> '<prompt>'` in
+    /// `project.repoPath`.
     ///
     /// The variables go on the command (through `env`), not on the terminal, so they end with the claude process.
     /// The extra args come first: one of them may take several values (`--add-dir a b`), and must not swallow the
-    /// prompt, which directly follows the single-value `--session-id`.
+    /// prompt, which directly follows the single-value `--session-id`. The agent options (`agentWords`) include the
+    /// variadic `--disallowedTools`, so they too come before it.
     ///
-    /// The model and effort are `resolveSettings(…)`. For each one that is set, the same option in the project's extra
-    /// args is dropped, so the explicit setting wins. With neither, the line is exactly what it was before them.
+    /// The model, effort and subagent policy are `resolveSettings(…)`. For each one that is set, the same option in
+    /// the project's extra args is dropped, so the explicit setting wins. With none of them, no custom agents and no
+    /// main agent, the line is exactly what it was before them.
     ///
     /// - Parameters:
     ///   - worktreeName: the worktree to use instead of `feature.worktreeName` (a re-executed feature keeps its first
     ///     run's worktree, even after a rename). Ignored when the project doesn't use worktrees.
     ///   - batch: a bulk Execute's overrides (below the feature's own).
     ///   - global: the app's global defaults (below the project's).
+    ///   - discoveredAgents: the user's and the repo's agent types (`AgentCatalog.discover`), denied too by a
+    ///     `SubagentPolicy.only` that doesn't list them.
     public static func start(
         feature: Feature, project: Project, sessionId: UUID, databasePath: String, worktreeName: String? = nil,
-        batch: SessionSettings = .none, global: SessionSettings = .none
+        batch: SessionSettings = .none, global: SessionSettings = .none, discoveredAgents: [String] = []
     ) -> LaunchSpec {
         let id = feature.id ?? 0
         let session = sessionId.uuidString.lowercased()
         let environment = environment(featureId: id, sessionId: session, databasePath: databasePath)
         let settings = resolveSettings(feature: feature, batch: batch, project: project, global: global)
-        var words = envWords(environment) + ["claude"] + extraWords(project, settings: settings)
-            + settingWords(settings)
+        var words = envWords(environment) + ["claude"]
+            + optionWords(project, settings: settings, discoveredAgents: discoveredAgents)
         words.append("--dangerously-skip-permissions")
         if project.useWorktree {
             let name = worktreeName.map(sanitize).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
@@ -72,16 +77,20 @@ public enum ClaudeCommand {
             settings: settings)
     }
 
-    /// `env FOREMAN_…=… claude <extra> [--model <m>] [--effort <e>] --dangerously-skip-permissions --resume <uuid>`
-    /// in the run's worktree (if it exists) or its working directory.
+    /// `env FOREMAN_…=… claude <extra> [--model <m>] [--effort <e>] [<agent options>] --dangerously-skip-permissions
+    /// --resume <uuid>` in the run's worktree (if it exists) or its working directory.
     ///
-    /// The model and effort are the ones the run recorded, whatever the settings say now, so a resumed session doesn't
-    /// switch. A run without them gets no flags, as before.
-    public static func resume(run: Run, feature: Feature, project: Project, databasePath: String) -> LaunchSpec {
+    /// The model, effort and subagent policy are the ones the run recorded, whatever the settings say now, so a
+    /// resumed session doesn't switch. A run without them gets no flags, as before. The custom agents and main agent
+    /// are the project's current ones, like the extra args.
+    public static func resume(
+        run: Run, feature: Feature, project: Project, databasePath: String, discoveredAgents: [String] = []
+    ) -> LaunchSpec {
         let id = feature.id ?? run.featureId
         let environment = environment(featureId: id, sessionId: run.sessionId, databasePath: databasePath)
         let settings = launchable(run.sessionSettings)
-        let words = envWords(environment) + ["claude"] + extraWords(project, settings: settings) + settingWords(settings)
+        let words = envWords(environment) + ["claude"]
+            + optionWords(project, settings: settings, discoveredAgents: discoveredAgents)
             + ["--dangerously-skip-permissions", "--resume", shellArgument(sanitize(run.sessionId))]
         return LaunchSpec(
             featureId: id,
@@ -106,14 +115,75 @@ public enum ClaudeCommand {
         return ["env"] + keys.compactMap { key in environment[key].map { shellArgument("\(key)=\($0)") } }
     }
 
-    /// The project's extra args as typed (they are shell syntax, quoting included), sanitized; none if blank.
-    /// For each setting the line passes itself, the extra args' copies of that option are dropped.
-    static func extraWords(_ project: Project, settings: SessionSettings = .none) -> [String] {
+    /// Every option between `claude` and `--dangerously-skip-permissions`: the extra args, `settingWords` and
+    /// `agentWords`.
+    static func optionWords(_ project: Project, settings: SessionSettings, discoveredAgents: [String] = []) -> [String] {
         var extra = sanitize(project.extraClaudeArgs)
+        let agents = agentWords(project, policy: settings.subagents, discoveredAgents: discoveredAgents, extra: &extra)
+        return extraWords(extra, settings: settings) + settingWords(settings) + agents
+    }
+
+    /// The extra args (`extra`: the project's, as typed, shell syntax with its quoting, sanitized); none if blank.
+    /// For each setting the line passes itself, the extra args' copies of that option are dropped.
+    static func extraWords(_ extra: String, settings: SessionSettings = .none) -> [String] {
+        var extra = extra
         if settings.model != nil { extra = ClaudeOptions.extract("--model", fromExtraArgs: extra).remaining }
         if settings.effort != nil { extra = ClaudeOptions.extract("--effort", fromExtraArgs: extra).remaining }
         extra = extra.trimmingCharacters(in: .whitespaces)
         return extra.isEmpty ? [] : [extra]
+    }
+
+    /// The project's custom agents and main agent, and the subagent policy, as options:
+    /// - `--agents '<json>'`: the custom agents, compacted to one line (`CustomAgents.compact`).
+    /// - `--agent <name>`: the main agent.
+    /// - `.off` (or `.only` with no types): `--disallowedTools Agent`, which removes the Agent tool.
+    /// - `.only`: `--disallowedTools 'Agent(<type>)'…` for every known type it doesn't list (enforced), and
+    ///   `--append-system-prompt '<advice>'` naming the allowed types (advice, for types Foreman doesn't know).
+    /// - `.allowed` or unset: nothing.
+    ///
+    /// The extra args' own `--agents` / `--agent` are dropped from `extra` when the project sets them. claude keeps
+    /// only the last `--append-system-prompt`, so a literal one in `extra` is moved into ours; one the shell would
+    /// expand is kept, and the advice dropped. (`--disallowedTools` flags add up, so the extra args' stay.)
+    static func agentWords(
+        _ project: Project, policy: SubagentPolicy?, discoveredAgents: [String], extra: inout String
+    ) -> [String] {
+        var words: [String] = []
+        if let json = CustomAgents.compact(project.customAgents) {
+            extra = ClaudeOptions.extract("--agents", fromExtraArgs: extra).remaining
+            words += ["--agents", shellQuote(sanitize(json))]
+        }
+        if let main = ClaudeModel.normalise(project.mainAgent.map(sanitize)) {
+            extra = ClaudeOptions.extract("--agent", fromExtraArgs: extra).remaining
+            words += ["--agent", shellArgument(main)]
+        }
+        guard let policy else { return words }
+        if policy.deniesAll {
+            return words + ["--disallowedTools", "Agent"]
+        }
+        guard policy.mode == .only else { return words }
+        let known = AgentCatalog.knownTypes(project: project, discovered: discoveredAgents)
+        let denied = AgentCatalog.deniedTypes(policy, known: known)
+        if !denied.isEmpty {
+            words += ["--disallowedTools"] + denied.map { shellQuote(sanitize("Agent(\($0))")) }
+        }
+        var advice: String? = subagentAdvice(policy.types)
+        if ClaudeOptions.contains("--append-system-prompt", in: extra) {
+            let found = ClaudeOptions.extract("--append-system-prompt", fromExtraArgs: extra)
+            if found.isLiteral {
+                extra = found.remaining
+                advice = [found.value, advice].compactMap(\.self).joined(separator: " ")
+            } else {
+                advice = nil
+            }
+        }
+        if let advice { words += ["--append-system-prompt", shellQuote(sanitize(advice))] }
+        return words
+    }
+
+    /// The system-prompt advice for a `.only` policy.
+    static func subagentAdvice(_ types: [String]) -> String {
+        "Foreman's subagent policy for this session: start subagents (the Agent tool) only of these types: "
+            + types.joined(separator: ", ") + ". Don't start any other type of subagent."
     }
 
     /// Joins the words into the line typed into the shell. Every piece is sanitized already; this makes sure no

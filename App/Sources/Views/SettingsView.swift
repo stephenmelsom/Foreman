@@ -14,6 +14,7 @@ struct SettingsView: View {
     @AppStorage(LauncherSettings.tabPerSessionKey) private var tabPerSession = false
     @AppStorage(AppSettings.defaultModelKey) private var defaultModel = ""
     @AppStorage(AppSettings.defaultEffortKey) private var defaultEffort = ""
+    @AppStorage(AppSettings.defaultSubagentsKey) private var defaultSubagents = ""
 
     private var effortBinding: Binding<ClaudeEffort?> {
         Binding(
@@ -31,8 +32,16 @@ struct SettingsView: View {
                 LabeledContent("Default effort") {
                     EffortPicker(effort: effortBinding, placeholder: "Claude's default")
                 }
+                LabeledContent("Default subagents") {
+                    SubagentPolicyField(
+                        policy: (try? SubagentPolicy.parse(defaultSubagents)) ?? nil, placeholder: "Allowed", live: true,
+                        knownTypes: {
+                            AgentCatalog.knownTypes(project: nil, discovered: AgentCatalog.discover(repoPath: nil))
+                        }
+                    ) { defaultSubagents = $0?.storageValue ?? "" }
+                }
             } footer: {
-                Text("The --model and --effort of every session Execute starts, unless its project, batch or feature sets them. Blank: claude's own default.")
+                Text("The --model, --effort and subagent policy of every session Execute starts, unless its project, batch or feature sets them. Blank: claude's own default.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

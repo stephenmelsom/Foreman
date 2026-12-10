@@ -11,6 +11,8 @@ struct ProjectSettingsSheet: View {
     @State private var project: Project
     /// What the repo allows (`gh repo view`), once known. Nil: every method is offered.
     @State private var repoSettings: RepoMergeSettings?
+    /// The user's and the repo's agent files, read once when the sheet opens.
+    @State private var discoveredAgents: [String] = []
 
     init(model: AppModel, project: Project) {
         self.model = model
@@ -77,6 +79,60 @@ struct ProjectSettingsSheet: View {
                 }
 
                 Section {
+                    let global = model.settingLayers(feature: nil, projectId: nil)
+                    LabeledContent("Subagents") {
+                        SubagentPolicyField(
+                            policy: project.subagents,
+                            placeholder: inheritedPrompt(global.subagents, below: .project, describe: \.summary),
+                            live: true, knownTypes: { knownTypes }
+                        ) { project.subagents = $0 }
+                    }
+                    LabeledContent("Main agent") {
+                        HStack(spacing: 4) {
+                            TextField("Main agent", text: mainAgentBinding, prompt: Text("None"))
+                                .labelsHidden()
+                                .font(.body.monospaced())
+                                .multilineTextAlignment(.trailing)
+                            Menu {
+                                Button("None") { project.mainAgent = nil }
+                                Divider()
+                                ForEach(knownTypes, id: \.self) { type in
+                                    Button(type) { project.mainAgent = type }
+                                }
+                            } label: {
+                                Image(systemName: "chevron.up.chevron.down")
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .help("Pick an agent the whole session runs as (claude --agent)")
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Custom agents")
+                        SheetTextEditor(text: $project.customAgents, minHeight: 90)
+                        if let customAgentsError {
+                            Label(customAgentsError, systemImage: "xmark.octagon.fill")
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                } header: {
+                    Text("Subagents")
+                } footer: {
+                    Text(
+                        "Custom agents are passed to every session with claude --agents, as a JSON object: "
+                            + "{\"reviewer\": {\"description\": \"…\", \"prompt\": \"…\"}}. The main agent "
+                            + "(claude --agent) runs the whole session as that agent. Features and bulk Execute can "
+                            + "override the subagent policy; the agents apply to all of the project's sessions."
+                    )
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(.secondary)
+                }
+
+                Section {
                     Picker("Merge method", selection: $project.mergeMethod) {
                         Text(repoDefaultTitle).tag(MergeMethod?.none)
                         ForEach(offeredMethods, id: \.self) { method in
@@ -125,11 +181,13 @@ struct ProjectSettingsSheet: View {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(project.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                .disabled(project.name.trimmingCharacters(in: .whitespaces).isEmpty || customAgentsError != nil)
+                .help(customAgentsError.map { "Fix the custom agents first: \($0)" } ?? "")
             }
         }
         .frame(width: 540, height: 760)
         .task {
+            discoveredAgents = model.discoveredAgents(repoPath: project.repoPath)
             guard let id = project.id else { return }
             repoSettings = await model.repoMergeSettings(projectId: id)
         }
@@ -150,6 +208,26 @@ struct ProjectSettingsSheet: View {
     /// The project's model as text: empty when unset.
     private var modelBinding: Binding<String> {
         Binding(get: { project.model ?? "" }, set: { project.model = $0 })
+    }
+
+    /// The main agent as text: empty when unset.
+    private var mainAgentBinding: Binding<String> {
+        Binding(get: { project.mainAgent ?? "" }, set: { project.mainAgent = $0.isEmpty ? nil : $0 })
+    }
+
+    /// The agent types to offer: Claude's, the custom agents being edited, and the user's and repo's agent files.
+    private var knownTypes: [String] {
+        AgentCatalog.knownTypes(project: project, discovered: discoveredAgents)
+    }
+
+    /// Why the custom agents can't be saved (the JSON parse error, or what's missing), or nil if they can.
+    private var customAgentsError: String? {
+        do {
+            try CustomAgents.validate(project.customAgents)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     /// `--model` / `--effort` typed into the extra args.

@@ -123,7 +123,10 @@ final class AppModel {
             store: store, launcher: launcher, prChecker: prChecker, merger: merger ?? configuration.makeMerger())
         // Fakes never run claude, so Claude Code's workspace trust doesn't apply.
         if configuration.useFakes { coordinator.trustCheck = { _ in true } }
-        if configuration.readsUserDefaults { coordinator.globalSettings = { AppSettings.globalSettings() } }
+        if configuration.readsUserDefaults {
+            coordinator.globalSettings = { AppSettings.globalSettings() }
+            coordinator.discoverAgents = { AgentCatalog.discover(repoPath: $0) }
+        }
         watcher = configuration.watchChanges ? try? ChangeWatcher(store: store) : nil
         if let notifier = notifier ?? (configuration.postNotifications ? UserNotificationsNotifier() : nil) {
             notifications = NotificationController(
@@ -519,15 +522,30 @@ final class AppModel {
 
     /// A feature's settings at every level, for showing what applies and where it comes from.
     func settingLayers(feature: Feature?, projectId: Int64?, batch: SessionSettings = .none)
-        -> (model: SettingLayers<String>, effort: SettingLayers<ClaudeEffort>)
+        -> (model: SettingLayers<String>, effort: SettingLayers<ClaudeEffort>, subagents: SettingLayers<SubagentPolicy>)
     {
         let own = feature?.sessionSettings ?? .none
         let defaults = projectId.flatMap { self.project(id: $0) }?.sessionSettings ?? .none
         let global = configuration.readsUserDefaults ? AppSettings.globalSettings() : .none
         return (
             SettingLayers(feature: own.model, batch: batch.model, project: defaults.model, global: global.model),
-            SettingLayers(feature: own.effort, batch: batch.effort, project: defaults.effort, global: global.effort)
+            SettingLayers(feature: own.effort, batch: batch.effort, project: defaults.effort, global: global.effort),
+            SettingLayers(
+                feature: own.subagents, batch: batch.subagents, project: defaults.subagents,
+                global: global.subagents)
         )
+    }
+
+    /// The subagent types to offer for `project`'s sessions (`AgentCatalog.knownTypes`): Claude's built-in ones, the
+    /// project's custom agents, and (outside tests) the user's and the repo's agent files. Without a project, the
+    /// built-in ones and the user's.
+    func knownAgentTypes(project: Project?) -> [String] {
+        AgentCatalog.knownTypes(project: project, discovered: discoveredAgents(repoPath: project?.repoPath))
+    }
+
+    /// The user's and the repo's agent files (`AgentCatalog.discover`); none in tests.
+    func discoveredAgents(repoPath: String?) -> [String] {
+        configuration.readsUserDefaults ? AgentCatalog.discover(repoPath: repoPath) : []
     }
 
     func resume(featureId: Int64) {

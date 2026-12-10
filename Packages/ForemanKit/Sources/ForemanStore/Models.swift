@@ -132,6 +132,12 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     public var model: String?
     /// The project's default `--effort`. Nil: the global default.
     public var effort: ClaudeEffort?
+    /// The project's default subagent policy. Nil: the global default.
+    public var subagents: SubagentPolicy?
+    /// Custom agent definitions passed with `claude --agents` (a JSON object; see `CustomAgents`). Blank: none.
+    public var customAgents: String
+    /// `claude --agent`: the agent the whole session runs as. Nil: none.
+    public var mainAgent: String?
     public var doneKind: DoneKind
     /// Markdown checklist quoted to every session as the definition of done.
     public var doneChecklist: String
@@ -165,6 +171,9 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         extraClaudeArgs: String = "",
         model: String? = nil,
         effort: ClaudeEffort? = nil,
+        subagents: SubagentPolicy? = nil,
+        customAgents: String = "",
+        mainAgent: String? = nil,
         doneKind: DoneKind = .pr,
         doneChecklist: String = Project.defaultDoneChecklist,
         maxParallel: Int = 4,
@@ -182,6 +191,9 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         self.extraClaudeArgs = extraClaudeArgs
         self.model = model
         self.effort = effort
+        self.subagents = subagents
+        self.customAgents = customAgents
+        self.mainAgent = mainAgent
         self.doneKind = doneKind
         self.doneChecklist = doneChecklist
         self.maxParallel = maxParallel
@@ -194,7 +206,9 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, model, effort
+        case id, name, model, effort, subagents
+        case customAgents = "custom_agents"
+        case mainAgent = "main_agent"
         case repoPath = "repo_path"
         case useWorktree = "use_worktree"
         case extraClaudeArgs = "extra_claude_args"
@@ -232,6 +246,8 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
     public var model: String?
     /// The `--effort` for this feature's sessions, overriding the project's (and a bulk Execute's). Nil: no override.
     public var effort: ClaudeEffort?
+    /// The subagent policy for this feature's sessions, overriding the project's (and a bulk Execute's). Nil: none.
+    public var subagents: SubagentPolicy?
     /// `user` or `claude` (or `claude:<session>`).
     public var createdBy: String
     public var createdAt: Date
@@ -252,6 +268,7 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         prReviewDecision: PRReviewDecision? = nil,
         model: String? = nil,
         effort: ClaudeEffort? = nil,
+        subagents: SubagentPolicy? = nil,
         createdBy: String = "user",
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -270,6 +287,7 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         self.prReviewDecision = prReviewDecision
         self.model = model
         self.effort = effort
+        self.subagents = subagents
         self.createdBy = createdBy
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -302,7 +320,7 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id
         case projectId = "project_id"
-        case title, body, acceptance, status, priority, branch, model, effort
+        case title, body, acceptance, status, priority, branch, model, effort, subagents
         case prUrl = "pr_url"
         case prState = "pr_state"
         case prChecks = "pr_checks"
@@ -358,6 +376,8 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
     public var model: String?
     /// The `--effort` the session was started with. Nil: none was passed.
     public var effort: ClaudeEffort?
+    /// The subagent policy the session was started with (Resume reapplies it). Nil: none (no flags).
+    public var subagents: SubagentPolicy?
     public var startedAt: Date
     /// When the app first saw the run's terminal gone (`FeatureStore.endRun`). Nil while it is open, and for runs
     /// whose terminal never opened or that were superseded before their end was seen.
@@ -372,6 +392,7 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
         ghosttyTerminalId: String? = nil,
         model: String? = nil,
         effort: ClaudeEffort? = nil,
+        subagents: SubagentPolicy? = nil,
         startedAt: Date = Date(),
         endedAt: Date? = nil
     ) {
@@ -383,6 +404,7 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
         self.ghosttyTerminalId = ghosttyTerminalId
         self.model = model
         self.effort = effort
+        self.subagents = subagents
         self.startedAt = startedAt
         self.endedAt = endedAt
     }
@@ -393,7 +415,7 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
         case sessionId = "session_id"
         case worktreeName = "worktree_name"
         case workingDirectory = "working_directory"
-        case model, effort
+        case model, effort, subagents
         case ghosttyTerminalId = "ghostty_terminal_id"
         case startedAt = "started_at"
         case endedAt = "ended_at"

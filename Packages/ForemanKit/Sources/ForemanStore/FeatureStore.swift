@@ -138,6 +138,17 @@ public final class FeatureStore: Sendable {
                 t.add(column: "send_back_on_failure", .boolean).notNull().defaults(to: false)
             }
         }
+        migrator.registerMigration("v7-subagents") { db in
+            for table in ["projects", "features", "runs"] {
+                try db.alter(table: table) { t in
+                    t.add(column: "subagents", .text)
+                }
+            }
+            try db.alter(table: "projects") { t in
+                t.add(column: "custom_agents", .text).notNull().defaults(to: "")
+                t.add(column: "main_agent", .text)
+            }
+        }
         return migrator
     }
 
@@ -172,10 +183,13 @@ public final class FeatureStore: Sendable {
         }
     }
 
-    /// Saves every field of `project`. A blank `model` is stored as nil.
+    /// Saves every field of `project`. A blank `model` or `mainAgent` is stored as nil. Throws `CustomAgents.Invalid`
+    /// (and saves nothing) if `customAgents` isn't valid.
     public func updateProject(_ project: Project) throws {
         var project = project
+        try CustomAgents.validate(project.customAgents)
         project.model = ClaudeModel.normalise(project.model)
+        project.mainAgent = ClaudeModel.normalise(project.mainAgent)
         try dbPool.write { db in try project.update(db) }
     }
 
@@ -216,12 +230,14 @@ public final class FeatureStore: Sendable {
         priority: Int = 0,
         model: String? = nil,
         effort: ClaudeEffort? = nil,
+        subagents: SubagentPolicy? = nil,
         createdBy: String = "user"
     ) throws -> Feature {
         let now = Date()
         var feature = Feature(
             projectId: projectId, title: title, body: body, acceptance: acceptance, status: status,
-            priority: priority, model: ClaudeModel.normalise(model), effort: effort, createdBy: createdBy,
+            priority: priority, model: ClaudeModel.normalise(model), effort: effort, subagents: subagents,
+            createdBy: createdBy,
             createdAt: now, updatedAt: now)
         return try dbPool.write { db in
             guard try Project.exists(db, key: projectId) else { throw StoreError.noSuchProject(projectId) }
@@ -399,22 +415,29 @@ public struct FeatureChange: Sendable, Equatable {
     public var model: String?
     /// The feature's effort override.
     public var effort: ClaudeEffort?
+    /// The feature's subagent policy override.
+    public var subagents: SubagentPolicy?
     public var clearBranch = false
     public var clearPR = false
     /// Clears the effort override (back to the project's). `effort`, if also set, wins.
     public var clearEffort = false
+    /// Clears the subagent policy override (back to the project's). `subagents`, if also set, wins.
+    public var clearSubagents = false
     /// Appended to the automatic status note (e.g. "changes requested: …").
     public var statusNote: String?
 
     public init(
         title: String? = nil, body: String? = nil, acceptance: String? = nil, status: FeatureStatus? = nil,
         priority: Int? = nil, branch: String? = nil, prUrl: String? = nil, prState: PRState? = nil,
-        prSignals: PRSignals? = nil, model: String? = nil, effort: ClaudeEffort? = nil, clearBranch: Bool = false, clearPR: Bool = false,
-        clearEffort: Bool = false, statusNote: String? = nil
+        prSignals: PRSignals? = nil, model: String? = nil, effort: ClaudeEffort? = nil,
+        subagents: SubagentPolicy? = nil, clearBranch: Bool = false, clearPR: Bool = false,
+        clearEffort: Bool = false, clearSubagents: Bool = false, statusNote: String? = nil
     ) {
         self.model = model
         self.effort = effort
+        self.subagents = subagents
         self.clearEffort = clearEffort
+        self.clearSubagents = clearSubagents
         self.title = title
         self.body = body
         self.acceptance = acceptance
@@ -438,6 +461,8 @@ public struct FeatureChange: Sendable, Equatable {
         if let model { feature.model = ClaudeModel.normalise(model) }
         if clearEffort { feature.effort = nil }
         if let effort { feature.effort = effort }
+        if clearSubagents { feature.subagents = nil }
+        if let subagents { feature.subagents = subagents }
         if clearBranch { feature.branch = nil }
         if let branch { feature.branch = branch }
         if clearPR {
