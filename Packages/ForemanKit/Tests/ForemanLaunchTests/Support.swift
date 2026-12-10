@@ -16,8 +16,22 @@ final class TempStore {
     deinit { try? FileManager.default.removeItem(at: dir) }
 }
 
-/// Records every call; hands out terminal ids `term-1`, `term-2`, …; can fail or "close" terminals.
+/// Records every call; hands out terminal ids `term-1`, `term-2`, … (Ghostty-like: Foreman can't type into them) or,
+/// with `useTmuxIds()`, `foreman-1`, … (tmux-like); can fail or "close" terminals.
 actor FakeLauncher: TerminalLauncher {
+    private var idPrefix = "term-"
+    /// Hands out tmux-like ids from now on, which Foreman can type into.
+    func useTmuxIds() { idPrefix = TmuxLauncher.sessionPrefix }
+    /// Every `send`: the text and the terminal it went to.
+    private(set) var sent: [(text: String, terminalId: String)] = []
+
+    /// Like the real launchers: Ghostty-like ids can't be typed into, tmux-like ones record the text.
+    func send(text: String, to terminalId: String, pressEnter: Bool) async throws {
+        guard TmuxLauncher.isSessionId(terminalId) else { throw LaunchError.unsupported("Sending text to a session") }
+        guard live.contains(terminalId) else { throw LaunchError.tmux(message: "can't find session") }
+        sent.append((text, terminalId))
+    }
+
     struct OpenCall: Sendable {
         var specs: [LaunchSpec]
         var newWindow: Bool
@@ -84,7 +98,7 @@ actor FakeLauncher: TerminalLauncher {
                 throw PartialLaunchFailure(launched: out, error: failure)
             }
             counter += 1
-            let id = "term-\(counter)"
+            let id = "\(idPrefix)\(counter)"
             live.insert(id)
             out.append(LaunchedTerminal(featureId: spec.featureId, terminalId: id))
         }

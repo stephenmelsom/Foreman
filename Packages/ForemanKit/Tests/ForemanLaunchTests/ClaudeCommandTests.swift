@@ -87,6 +87,13 @@ import ForemanStore
             "env", "FOREMAN_FEATURE_ID=12", "FOREMAN_SESSION_ID=abc-123", "FOREMAN_DB=\(db)", "claude",
             "--dangerously-skip-permissions", "--resume", "abc-123",
         ])
+
+        // With a prompt, it comes last, on one line.
+        let prompted = ClaudeCommand.resume(
+            run: run, feature: feature, project: project, databasePath: db, prompt: "Fix 'it'\nnow; $(rm -rf ~)")
+        #expect(Array(try shellWords(prompted.commandLine).suffix(3)) == ["--resume", "abc-123", "Fix 'it' now; $(rm -rf ~)"])
+        let blank = ClaudeCommand.resume(run: run, feature: feature, project: project, databasePath: db, prompt: " \n ")
+        #expect(blank.commandLine == resume.commandLine)
     }
 
     /// A variadic extra arg (`--add-dir a b …`) can't swallow the prompt: extra args come right after `claude`, and
