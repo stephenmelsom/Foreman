@@ -585,7 +585,7 @@ public struct MergePreparation: Sendable, Hashable, Identifiable {
     /// The project's method if the repo allows it, else the repo's first.
     public var defaultMethod: MergeMethod
     public var deleteBranchByDefault: Bool
-    /// The run id of the feature's session, while one is open (or starting).
+    /// The run id of the feature's session, while one is starting or open and not idle at its prompt.
     public var liveSessionRunId: Int64?
 
     public var id: Int64 { featureId }

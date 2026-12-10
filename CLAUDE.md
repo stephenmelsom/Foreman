@@ -34,7 +34,9 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
       `Tests/ForemanLaunchTests/Fixtures`.
     - `TranscriptUsageReader` reads each run's tokens, cost and duration from Claude Code's transcripts
       (`~/.claude/projects/*/<session id>.jsonl` plus `<session id>/subagents/`); `ExecutionCoordinator.refreshUsage`
-      stores them in `runs.usage`. `ModelPricing` holds the list prices: add new models there. It is off unless
+      stores them in `runs.usage`. `ModelPricing` holds the list prices: add new models there. Its `activity`
+      (`SessionActivity.swift`) tells from a transcript's last records whether a session is mid-turn, so the Merge
+      sheet warns only about a session that may still push, not one idle at its prompt. Both are off unless
       `usageReader` is set, so tests never read the real transcripts.
     - `ExecutionCoordinator` is the app's single entry point for running features (and cleaning up their worktrees).
     - `WorktreeCleaner` (+ `WorktreeGit`) finds and removes closed features' `.claude/worktrees/<name>`, never forced.

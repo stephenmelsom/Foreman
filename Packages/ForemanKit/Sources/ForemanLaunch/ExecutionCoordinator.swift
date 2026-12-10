@@ -123,7 +123,8 @@ public final class ExecutionCoordinator {
     public private(set) var livenessKnown = false
     /// Whether Claude Code trusts a repo (`ClaudeTrust.isTrusted`); replaceable for tests.
     public var trustCheck: @Sendable (String) -> Bool = { ClaudeTrust.isTrusted($0) }
-    /// Reads runs' tokens, cost and duration from Claude Code's transcripts. Nil (the default): they aren't read.
+    /// Reads Claude Code's transcripts: runs' tokens, cost and duration, and whether an open session is in a turn
+    /// (the merge confirmation warns only then). Nil (the default): they aren't read.
     @ObservationIgnored public var usageReader: TranscriptUsageReader?
     /// Finds and removes closed features' worktrees; replaceable for tests.
     @ObservationIgnored public var worktreeCleaner = WorktreeCleaner()
@@ -776,7 +777,8 @@ public final class ExecutionCoordinator {
     // MARK: - Merging
 
     /// Reads what the merge confirmation shows: the PR's state, checks, reviews and head, what the repo allows, the
-    /// project's defaults and whether a session is still open. Only for a feature in `review` with a `prUrl`.
+    /// project's defaults and whether a session may still push (`sessionMayPush`). Only for a feature in `review` with
+    /// a `prUrl`.
     /// A PR that turns out merged or closed already is recorded straight away (merged: the feature moves to `done`).
     public func prepareMerge(featureId: Int64) async throws -> MergePreparation {
         guard let merger else { throw MergeError.unavailable }
@@ -800,12 +802,22 @@ public final class ExecutionCoordinator {
         } else {
             pendingMerges[featureId] = nil
         }
-        let live = isLive(featureId: featureId) || starting.contains(featureId)
+        let busy = await sessionMayPush(featureId: featureId)
         return MergePreparation(
             featureId: featureId, featureTitle: feature.title, prUrl: url, status: pr, repo: repo,
             defaultMethod: repo.method(preferring: project.mergeMethod),
             deleteBranchByDefault: project.mergeDeletesBranch,
-            liveSessionRunId: live ? (latestRuns[featureId]?.id ?? 0) : nil)
+            liveSessionRunId: busy ? (latestRuns[featureId]?.id ?? 0) : nil)
+    }
+
+    /// Whether the feature's session could still push: it is starting, has a prompt queued, or is open and not idle
+    /// at its prompt. An open session whose transcript can't be read counts as busy.
+    private func sessionMayPush(featureId: Int64) async -> Bool {
+        if starting.contains(featureId) || queuedPrompts[featureId] != nil { return true }
+        guard isLive(featureId: featureId) else { return false }
+        guard let usageReader, let sessionId = latestRuns[featureId]?.sessionId else { return true }
+        let activity = await Task.detached(priority: .userInitiated) { usageReader.activity(sessionId: sessionId) }.value
+        return activity != .idle
     }
 
     /// Merges the PR the user confirmed (`gh pr merge … --match-head-commit <the head they saw>`), notes it (author
