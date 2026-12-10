@@ -384,6 +384,8 @@ struct FeatureDetailOutput: Encodable {
     let feature: Feature
     let project: ProjectInfo
     let doneContract: String
+    /// Nil (omitted) without steps.
+    let workflowSteps: String?
     let notes: [Note]
     let runs: [Run]
 
@@ -394,6 +396,7 @@ struct FeatureDetailOutput: Encodable {
             doneKind: detail.project.doneKind.rawValue, model: detail.project.model,
             effort: detail.project.effort, subagents: detail.project.subagents)
         doneContract = detail.contract.markdown
+        workflowSteps = Workflow.markdown(detail.workflow, enforced: detail.contract.enforceSteps)
         notes = detail.notes
         runs = detail.runs
     }
@@ -401,6 +404,7 @@ struct FeatureDetailOutput: Encodable {
     enum CodingKeys: String, CodingKey {
         case feature, project, notes, runs
         case doneContract = "done_contract"
+        case workflowSteps = "workflow_steps"
     }
 }
 

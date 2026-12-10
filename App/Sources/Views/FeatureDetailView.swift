@@ -114,6 +114,8 @@ struct FeatureDetailView: View {
                 }
             }
 
+            FeatureStepsSection(model: model, detail: detail)
+
             if feature.status.isClosed, let path = model.worktreePath(detail) {
                 Section("Worktree") {
                     WorktreeRow(model: model, detail: detail, path: path)

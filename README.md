@@ -12,6 +12,7 @@ A small Mac app for tracking feature work across your repos, which also starts C
   - **Manual**.
 
   A feature can add its own acceptance criteria. Sessions are told the contract, and the MCP server enforces it.
+- **Workflow steps** (Project Settings): skills or slash commands sessions must run before starting, before review, or after review feedback. A session logs each with a `Step done: <step>` progress note, and the feature shows them as a checklist, where you can skip steps or add its own. A project can require the before-review steps for *review*, or instead disable all skills and commands (`--disable-slash-commands`) for bare sessions.
 - **Clean up worktrees** of done or dropped features: *Clean Up Worktree* on a feature, or *Clean Up Closed Worktrees…* on a project (it lists what it will remove and what it keeps, and why). A project can also remove a feature's worktree when its PR merges, and delete the merged local branch. Foreman never forces anything: a worktree with uncommitted changes, or whose session is still open, is kept and the reason shown.
 - **Claude writes back** through the `foreman` Claude Code plugin. Its MCP server reads and updates the same SQLite database. Progress notes, questions, branches and PR links appear in the app within about a second.
 

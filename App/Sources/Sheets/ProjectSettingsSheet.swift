@@ -81,6 +81,10 @@ struct ProjectSettingsSheet: View {
                     Stepper(value: $project.maxParallel, in: 1...16) {
                         LabeledContent("Max parallel sessions", value: "\(project.maxParallel)")
                     }
+                    Toggle("Disable all skills and commands", isOn: $project.disableSlashCommands)
+                        .help(
+                            "Starts and resumes sessions with claude --disable-slash-commands. Workflow steps need "
+                                + "skills, so none are sent or required while this is on.")
                 }
 
                 Section {
@@ -131,6 +135,25 @@ struct ProjectSettingsSheet: View {
                             + "{\"reviewer\": {\"description\": \"…\", \"prompt\": \"…\"}}. The main agent "
                             + "(claude --agent) runs the whole session as that agent. Features and bulk Execute can "
                             + "override the subagent policy; the agents apply to all of the project's sessions."
+                    )
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(.secondary)
+                }
+
+                Section {
+                    ProjectStepsEditor(steps: $project.workflowSteps)
+                        .disabled(project.disableSlashCommands)
+                    Toggle("Require the before-review steps for Review", isOn: $project.enforceSteps)
+                        .disabled(project.disableSlashCommands)
+                } header: {
+                    Text("Workflow Steps")
+                } footer: {
+                    Text(
+                        project.disableSlashCommands
+                            ? "Not used while skills and commands are disabled."
+                            : "Skills or slash commands every session is told to run, and to log when done. Each "
+                                + "feature can skip them or add its own."
                     )
                     .font(.caption)
                     .fixedSize(horizontal: false, vertical: true)

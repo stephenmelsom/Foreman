@@ -168,6 +168,16 @@ public final class FeatureStore: Sendable {
             }
             try db.create(index: "notes_on_reply_to", on: "notes", columns: ["reply_to"])
         }
+        migrator.registerMigration("v11-workflow-steps") { db in
+            try db.alter(table: "projects") { t in
+                t.add(column: "workflow_steps", .text).notNull().defaults(to: "[]")
+                t.add(column: "enforce_steps", .boolean).notNull().defaults(to: false)
+                t.add(column: "disable_slash_commands", .boolean).notNull().defaults(to: false)
+            }
+            try db.alter(table: "features") { t in
+                t.add(column: "step_overrides", .text)
+            }
+        }
         return migrator
     }
 
@@ -195,6 +205,7 @@ public final class FeatureStore: Sendable {
         var project = project
         project.repoPath = Self.normalise(project.repoPath)
         project.model = ClaudeModel.normalise(project.model)
+        project.workflowSteps = WorkflowStep.normalise(project.workflowSteps)
         if try self.project(repoPath: project.repoPath) != nil { throw StoreError.duplicateProject(project.repoPath) }
         return try dbPool.write { db in
             try project.insert(db)
@@ -209,6 +220,7 @@ public final class FeatureStore: Sendable {
         try CustomAgents.validate(project.customAgents)
         project.model = ClaudeModel.normalise(project.model)
         project.mainAgent = ClaudeModel.normalise(project.mainAgent)
+        project.workflowSteps = WorkflowStep.normalise(project.workflowSteps)
         try dbPool.write { db in try project.update(db) }
     }
 
@@ -289,7 +301,10 @@ public final class FeatureStore: Sendable {
             if feature.status != oldStatus, enforceContract,
                 let project = try Project.fetchOne(db, key: feature.projectId)
             {
-                try DoneContract(project: project, feature: feature).validate(moving: feature, to: feature.status)
+                let contract = DoneContract(project: project, feature: feature)
+                try contract.validate(moving: feature, to: feature.status)
+                let notes = try Note.filter(Column("feature_id") == id).fetchAll(db)
+                try contract.validateSteps(notes: notes, from: oldStatus, to: feature.status)
             }
             feature.updatedAt = Date()
             try feature.update(db)
@@ -499,6 +514,8 @@ public struct FeatureChange: Sendable, Equatable {
     public var effort: ClaudeEffort?
     /// The feature's subagent policy override.
     public var subagents: SubagentPolicy?
+    /// The feature's added and skipped workflow steps, replacing both lists. Empty ones clear them.
+    public var stepOverrides: StepOverrides?
     public var clearBranch = false
     public var clearPR = false
     /// Clears the effort override (back to the project's). `effort`, if also set, wins.
@@ -512,12 +529,13 @@ public struct FeatureChange: Sendable, Equatable {
         title: String? = nil, body: String? = nil, acceptance: String? = nil, status: FeatureStatus? = nil,
         priority: Int? = nil, branch: String? = nil, prUrl: String? = nil, prState: PRState? = nil,
         prSignals: PRSignals? = nil, model: String? = nil, effort: ClaudeEffort? = nil,
-        subagents: SubagentPolicy? = nil, clearBranch: Bool = false, clearPR: Bool = false,
+        subagents: SubagentPolicy? = nil, stepOverrides: StepOverrides? = nil, clearBranch: Bool = false, clearPR: Bool = false,
         clearEffort: Bool = false, clearSubagents: Bool = false, statusNote: String? = nil
     ) {
         self.model = model
         self.effort = effort
         self.subagents = subagents
+        self.stepOverrides = stepOverrides
         self.clearEffort = clearEffort
         self.clearSubagents = clearSubagents
         self.title = title
@@ -545,6 +563,10 @@ public struct FeatureChange: Sendable, Equatable {
         if let effort { feature.effort = effort }
         if clearSubagents { feature.subagents = nil }
         if let subagents { feature.subagents = subagents }
+        if var stepOverrides {
+            stepOverrides.added = WorkflowStep.normalise(stepOverrides.added)
+            feature.stepOverrides = stepOverrides.isEmpty ? nil : stepOverrides
+        }
         if clearBranch { feature.branch = nil }
         if let branch { feature.branch = branch }
         if clearPR {

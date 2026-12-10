@@ -80,7 +80,7 @@ extension ForemanSession {
             description: """
                 Everything about one feature: its spec (body), acceptance criteria, status, branch and PR, model and \
                 effort overrides, the project's name, repo, model and effort, the notes, the runs (with the model and \
-                effort each ran with), and the definition of done as markdown.
+                effort each ran with), the definition of done as markdown, and any workflow steps to run.
                 """,
             properties: ["id": idProp]),
         ToolSpec(

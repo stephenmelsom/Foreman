@@ -64,6 +64,14 @@ status back to `review` if it was moved off it. Foreman watches PRs in review: a
 "CI checks failing: CI / test" or "a reviewer requested changes" names what went wrong (`gh pr checks` and
 `gh pr view --comments` show the details), and `get_feature` reports `pr_checks` and `pr_review_decision`.
 
+## Workflow steps
+
+A project can list skills or slash commands its sessions must run, by stage: before starting, before review, and
+after review feedback. They are in the briefing, in your first prompt and in `get_feature` (`workflow_steps`). Run
+each at its stage, then log it with `add_note`, `kind: "progress"`, with a body that starts `Step done: ` followed by
+the step exactly as listed, e.g. `Step done: /code-review high`. Log only what you ran. A project may refuse `review`
+until every before-review step is logged. If you can't run a step, ask with a question note.
+
 ## Logging progress
 
 Use `add_note` with `kind: "progress"` at real milestones, not every step. For example: the plan is settled, the

@@ -24,6 +24,8 @@ struct ContractOverride: Identifiable, Equatable {
             "This project's definition of done is an open PR, and none is recorded. Mark it anyway?"
         case .missingBranch:
             "This project's definition of done is a commit on a branch, and no branch is recorded. Mark it anyway?"
+        case .missingSteps(let steps, _):
+            "These workflow steps aren't logged: \(steps.joined(separator: ", ")). Mark it anyway?"
         case .pullRequestNotMerged:
             "This project's features are done when their PR merges, and Foreman hasn't seen it merge. Mark it done anyway?"
         }
