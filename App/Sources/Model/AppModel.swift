@@ -234,6 +234,7 @@ final class AppModel {
             notifications?.featuresChanged(
                 features, projectNames: projectNames,
                 statusAuthor: { [store] id in try? store.notes(featureId: id).last { $0.kind == .status }?.author })
+            try notifications?.questionsChanged(store: store, features: features, projectNames: projectNames)
             now = Date()
             if simulatedLiveIds != nil, configuration.simulateLiveness {
                 let live = Set(features.filter { $0.status == .inProgress && runs[$0.key] != nil }.map(\.key))
@@ -275,7 +276,7 @@ final class AppModel {
     func reveal(featureId: Int64) {
         reload()
         guard let feature = feature(id: featureId) else { return }
-        if let scope = sidebarSelection, !FeatureQuery.inScope(feature, scope: scope, isLive: isLive) {
+        if let scope = sidebarSelection, !FeatureQuery.inScope(feature, scope: scope, isLive: isLive, needsAnswer: needsAnswer) {
             sidebarSelection = .allFeatures
         }
         if !FeatureQuery.matches(feature, terms: FeatureQuery.searchTerms(searchText), projectName: projectNames[feature.projectId]) {
@@ -370,10 +371,14 @@ final class AppModel {
     var visibleFeatures: [Feature] {
         FeatureQuery.filter(
             features, scope: sidebarSelection ?? .allFeatures, search: searchText, projectNames: projectNames,
-            isLive: isLive)
+            isLive: isLive, needsAnswer: needsAnswer)
     }
 
     var sections: [FeatureSection] { FeatureQuery.sections(visibleFeatures) }
+
+    func needsAnswer(_ featureId: Int64) -> Bool { openQuestions[featureId] != nil }
+
+    var needsYouCount: Int { openQuestions.count }
 
     var reviewCount: Int { features.count { $0.status == .review } }
 
@@ -446,7 +451,7 @@ final class AppModel {
         }
         reload()
         guard let created, let id = created.id else { return nil }
-        if let scope = sidebarSelection, !FeatureQuery.inScope(created, scope: scope, isLive: isLive) {
+        if let scope = sidebarSelection, !FeatureQuery.inScope(created, scope: scope, isLive: isLive, needsAnswer: needsAnswer) {
             sidebarSelection = .project(projectId)
         }
         searchText = ""
@@ -514,6 +519,38 @@ final class AppModel {
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         attempt { try store.addNote(featureId: featureId, author: Author.user, body: trimmed) }
+        reload()
+    }
+
+    // MARK: - Questions
+
+    /// Saves the user's answer and types it into the feature's session; says so if it couldn't be delivered.
+    @discardableResult
+    func answer(questionId: Int64, featureId: Int64, text: String) -> Task<Void, Never>? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let coordinator = coordinator
+        return Task { [weak self] in
+            do {
+                switch try await coordinator.answer(questionId: questionId, featureId: featureId, text: trimmed) {
+                case .sent: break
+                case .noSession:
+                    self?.errorMessage =
+                        "Your answer is saved on #\(featureId), but no session is running to receive it. Resume or Execute the feature and the session can read it there."
+                case .failed(let reason):
+                    self?.errorMessage =
+                        "Your answer is saved on #\(featureId), but it couldn't be typed into the session: \(reason)"
+                }
+            } catch {
+                self?.errorMessage = error.localizedDescription
+            }
+            self?.reload()
+        }
+    }
+
+    /// For a question dealt with elsewhere (e.g. typed in the terminal): records a reply without sending anything.
+    func markAnswered(questionId: Int64) {
+        attempt { try store.answerQuestion(noteId: questionId, author: Author.user, body: "Marked as answered.") }
         reload()
     }
 

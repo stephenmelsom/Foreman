@@ -5,6 +5,7 @@ A small Mac app for tracking feature work across your repos, which also starts C
 - **Track** features per project (a git repo). Each feature has a markdown spec, acceptance criteria, a priority and a status: idea → ready → in progress → review → done (or dropped).
 - **Execute** opens a Ghostty tab in the repo and runs `claude --dangerously-skip-permissions`. Claude gets a short prompt that points it at the feature. If the project uses worktrees, it also passes `--worktree feat-<id>-<slug>`.
 - **Bulk Execute**: select several features (or choose *Execute all Ready*). Foreman opens one Ghostty window with a tab per feature. Each project has a cap on parallel sessions (`max parallel`); features over the cap wait in a queue and start as slots free up.
+- **Questions**: when a session asks one, you get a notification and the feature appears under *Needs You*. *Answer* on the question types your reply into the session (tmux sessions; for Ghostty tabs or ended sessions it is saved on the feature and Foreman says so).
 - **Definition of done** is set per project:
   - **Pull request opened** (default): a feature can't enter *review* without a PR URL, and becomes *done* when Foreman sees the PR merged (via `gh`).
   - **Committed on a branch**.

@@ -90,6 +90,7 @@ struct FeatureListView: View {
     private var title: String {
         switch model.sidebarSelection ?? .allFeatures {
         case .allFeatures: "All Features"
+        case .needsYou: "Needs You"
         case .reviewQueue: "Review Queue"
         case .running: "Running"
         case .project(let id): model.project(id: id)?.name ?? "Project"
@@ -223,6 +224,7 @@ private struct EmptyListView: View {
 
     private var emptyDescription: String {
         switch model.sidebarSelection ?? .allFeatures {
+        case .needsYou: "No session is waiting for an answer."
         case .reviewQueue: "Nothing is waiting for review."
         case .running: "No sessions are running."
         default: "Press ⌘N to add one."

@@ -27,6 +27,7 @@
 		4F10F50D053077260CA88C35 /* FeatureQuery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D94A9C83130293F6D401C50C /* FeatureQuery.swift */; };
 		55ABE9914E1F172139492A37 /* FeatureQueryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBBBB110E396266EDF817BD1 /* FeatureQueryTests.swift */; };
 		58E3A188A37E600B5398CC2F /* BulkExecuteSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41E95AA3BCC63387AE645D25 /* BulkExecuteSheet.swift */; };
+		5C3E1E44C7F96BF8E4F5175C /* QuestionAppTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9EFE3D8B576EBB5CA63EC51 /* QuestionAppTests.swift */; };
 		78807388E5A7BAF80498B3D9 /* NotificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE6106B9F8A51C54B0393225 /* NotificationTests.swift */; };
 		7E5960A8364DA400C6762002 /* NotificationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E66BE5532DD7A98A39BBFFB5 /* NotificationController.swift */; };
 		889AD32F47F09D1627B65B8C /* ForemanLaunch in Frameworks */ = {isa = PBXBuildFile; productRef = E170687DC70BFE756F128861 /* ForemanLaunch */; };
@@ -101,6 +102,7 @@
 		AD0B1F17E2875E29DE33E23B /* FeatureListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureListView.swift; sourceTree = "<group>"; };
 		B3DA904FBE8A2AAF346DEDF6 /* FakeLauncher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FakeLauncher.swift; sourceTree = "<group>"; };
 		BF69C9A848DF6EB56F16512A /* WorktreeCleanupSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorktreeCleanupSheet.swift; sourceTree = "<group>"; };
+		C9EFE3D8B576EBB5CA63EC51 /* QuestionAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionAppTests.swift; sourceTree = "<group>"; };
 		D26C61D8CBD458A6733691E6 /* MergeSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MergeSheet.swift; sourceTree = "<group>"; };
 		D5484FA6D659A15F28665E93 /* Badges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Badges.swift; sourceTree = "<group>"; };
 		D599702257CB863BDD95D77A /* Editors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Editors.swift; sourceTree = "<group>"; };
@@ -266,6 +268,7 @@
 				E14EF60810C2E4CDBE17588C /* MenuBarTests.swift */,
 				22388F7C592EE30443F25D32 /* MergeAppTests.swift */,
 				DE6106B9F8A51C54B0393225 /* NotificationTests.swift */,
+				C9EFE3D8B576EBB5CA63EC51 /* QuestionAppTests.swift */,
 				F6C80E7D5E3418CFA0810E45 /* RefreshSettingsTests.swift */,
 				DC5C30D5E2F9CD533CCBF3B6 /* SessionSettingsAppTests.swift */,
 				F4149C8DA861414EE8E79EAA /* WorktreeCleanupAppTests.swift */,
@@ -434,6 +437,7 @@
 				1CA5453CB27DFE6718147680 /* MenuBarTests.swift in Sources */,
 				3321F3851B7AF2DD88D88D5C /* MergeAppTests.swift in Sources */,
 				78807388E5A7BAF80498B3D9 /* NotificationTests.swift in Sources */,
+				5C3E1E44C7F96BF8E4F5175C /* QuestionAppTests.swift in Sources */,
 				AD39F4CEFD1390BA29868D0C /* RefreshSettingsTests.swift in Sources */,
 				4124461AE801D5975E2CE19A /* SessionSettingsAppTests.swift in Sources */,
 				FF23B02AA15724CF8C395F2B /* WorktreeCleanupAppTests.swift in Sources */,

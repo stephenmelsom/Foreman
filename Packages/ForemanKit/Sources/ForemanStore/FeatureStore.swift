@@ -162,6 +162,12 @@ public final class FeatureStore: Sendable {
                 t.add(column: "resolve_conflicts", .boolean).notNull().defaults(to: true)
             }
         }
+        migrator.registerMigration("v10-note-replies") { db in
+            try db.alter(table: "notes") { t in
+                t.add(column: "reply_to", .integer)
+            }
+            try db.create(index: "notes_on_reply_to", on: "notes", columns: ["reply_to"])
+        }
         return migrator
     }
 
@@ -336,26 +342,6 @@ public final class FeatureStore: Sendable {
         }
     }
 
-    /// Per feature that isn't done or dropped, its latest `question` note, unless a `user` note (a reply, or a status
-    /// change the user made) came after it.
-    public func openQuestions() throws -> [Int64: Note] {
-        let notes = try dbPool.read { db in
-            try Note.fetchAll(
-                db,
-                sql: """
-                    SELECT q.* FROM notes q JOIN features f ON f.id = q.feature_id
-                    WHERE q.kind = ? AND f.status NOT IN (?, ?)
-                    AND NOT EXISTS (
-                        SELECT 1 FROM notes r WHERE r.feature_id = q.feature_id AND r.author = ? AND r.id > q.id)
-                    ORDER BY q.id
-                    """,
-                arguments: [
-                    NoteKind.question.rawValue, FeatureStatus.done.rawValue, FeatureStatus.dropped.rawValue, "user",
-                ])
-        }
-        return Dictionary(notes.map { ($0.featureId, $0) }, uniquingKeysWith: { _, newer in newer })
-    }
-
     /// The newest note time per feature: drives the list's "recent activity" dot.
     public func lastNoteDates() throws -> [Int64: Date] {
         try dbPool.read { db in
@@ -365,6 +351,56 @@ public final class FeatureStore: Sendable {
                 if let id: Int64 = row["feature_id"], let date: Date = row["last"] { out[id] = date }
             }
             return out
+        }
+    }
+
+    // MARK: - Questions
+
+    /// Question notes (`q`) of features that aren't done or dropped, with no reply.
+    private static let unansweredSQL = """
+        SELECT q.* FROM notes q JOIN features f ON f.id = q.feature_id
+        WHERE q.kind = 'question' AND f.status NOT IN ('done', 'dropped')
+            AND NOT EXISTS (SELECT 1 FROM notes r WHERE r.reply_to = q.id)
+            AND NOT EXISTS (
+                SELECT 1 FROM notes u
+                WHERE u.feature_id = q.feature_id AND u.author = 'user' AND u.id > q.id AND u.reply_to IS NULL)
+        """
+
+    /// What waits on the user: for each open feature, its latest question, keyed by feature id, unless it has a reply
+    /// or a `user` note (typed in the app, or a status change the user made) came after it. A reply to an older
+    /// question doesn't count for a newer one.
+    public func openQuestions() throws -> [Int64: Note] {
+        let latestOnly = " AND q.id = (SELECT MAX(l.id) FROM notes l WHERE l.feature_id = q.feature_id AND l.kind = 'question')"
+        let notes = try dbPool.read { db in try Note.fetchAll(db, sql: Self.unansweredSQL + latestOnly) }
+        return Dictionary(notes.map { ($0.featureId, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Every unanswered question newer than note `id`, oldest first.
+    public func unansweredQuestions(after id: Int64) throws -> [Note] {
+        try dbPool.read { db in
+            try Note.fetchAll(db, sql: Self.unansweredSQL + " AND q.id > ? ORDER BY q.id", arguments: [id])
+        }
+    }
+
+    /// The newest note's id (0 without notes). Ids only grow, so it marks "everything up to now".
+    public func lastNoteId() throws -> Int64 {
+        try dbPool.read { db in try Int64.fetchOne(db, sql: "SELECT MAX(id) FROM notes") ?? 0 }
+    }
+
+    /// Adds `body` as the reply to question note `questionId`. Throws `StoreError.noSuchQuestion`, or
+    /// `StoreError.alreadyAnswered` if it has a reply (so a question is answered once).
+    @discardableResult
+    public func answerQuestion(noteId questionId: Int64, author: String, body: String) throws -> Note {
+        try dbPool.write { db in
+            guard let question = try Note.fetchOne(db, key: questionId), question.kind == .question else {
+                throw StoreError.noSuchQuestion(questionId)
+            }
+            guard try Note.filter(Column("reply_to") == questionId).fetchCount(db) == 0 else {
+                throw StoreError.alreadyAnswered(questionId)
+            }
+            var reply = Note(featureId: question.featureId, author: author, body: body, replyTo: questionId)
+            try reply.insert(db)
+            return reply
         }
     }
 
@@ -543,6 +579,8 @@ public enum StoreError: Error, Sendable, Equatable, LocalizedError {
     case duplicateProject(String)
     /// `updateFeature(onlyIf:)` found the feature changed since it was read.
     case precondition(Int64)
+    case noSuchQuestion(Int64)
+    case alreadyAnswered(Int64)
 
     public var errorDescription: String? {
         switch self {
@@ -550,6 +588,8 @@ public enum StoreError: Error, Sendable, Equatable, LocalizedError {
         case .noSuchFeature(let id): "No feature with id \(id)."
         case .duplicateProject(let path): "A project for \(path) already exists."
         case .precondition(let id): "Feature \(id) changed since it was read; nothing was written."
+        case .noSuchQuestion(let id): "No question note with id \(id)."
+        case .alreadyAnswered(let id): "Question \(id) has already been answered."
         }
     }
 }

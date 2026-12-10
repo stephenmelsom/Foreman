@@ -4,6 +4,8 @@ import Foundation
 /// What the sidebar selects.
 enum SidebarItem: Hashable, Sendable {
     case allFeatures
+    /// Features with an unanswered question.
+    case needsYou
     case reviewQueue
     case running
     case project(Int64)
@@ -34,18 +36,23 @@ enum FeatureQuery {
         scope: SidebarItem,
         search: String,
         projectNames: [Int64: String],
-        isLive: (Int64) -> Bool
+        isLive: (Int64) -> Bool,
+        needsAnswer: (Int64) -> Bool = { _ in false }
     ) -> [Feature] {
         let terms = searchTerms(search)
         return features.filter { feature in
-            inScope(feature, scope: scope, isLive: isLive)
+            inScope(feature, scope: scope, isLive: isLive, needsAnswer: needsAnswer)
                 && matches(feature, terms: terms, projectName: projectNames[feature.projectId])
         }
     }
 
-    static func inScope(_ feature: Feature, scope: SidebarItem, isLive: (Int64) -> Bool) -> Bool {
+    static func inScope(
+        _ feature: Feature, scope: SidebarItem, isLive: (Int64) -> Bool,
+        needsAnswer: (Int64) -> Bool = { _ in false }
+    ) -> Bool {
         switch scope {
         case .allFeatures: true
+        case .needsYou: needsAnswer(feature.key)
         case .reviewQueue: feature.status == .review
         case .running: isLive(feature.key)
         case .project(let id): feature.projectId == id

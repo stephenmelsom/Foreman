@@ -10,6 +10,9 @@ struct SidebarView: View {
             Section {
                 Label("All Features", systemImage: "square.stack.3d.up")
                     .tag(SidebarItem.allFeatures)
+                Label("Needs You", systemImage: "questionmark.bubble")
+                    .badge(model.needsYouCount)
+                    .tag(SidebarItem.needsYou)
                 Label("Review Queue", systemImage: "eye")
                     .badge(model.reviewCount)
                     .tag(SidebarItem.reviewQueue)

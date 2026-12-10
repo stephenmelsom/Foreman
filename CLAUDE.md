@@ -42,6 +42,8 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
       `runBackgroundRefresh` polls liveness, PRs, pending merges and usage, each at its `refreshIntervals()` interval
       (`RefreshIntervals`, read every tick; the app's come from Settings ▸ Polling via `RefreshSettings`), and
       `refreshNow(_:)` runs one loop at its next tick, never concurrently with itself.
+    - `ExecutionCoordinator.answer` saves a `user` note with `reply_to` for a question note, then types it into the session
+      with `TerminalLauncher.send` (tmux only). "Needs You" is `FeatureStore.openQuestions`.
     - `WorktreeCleaner` (+ `WorktreeGit`) finds and removes closed features' `.claude/worktrees/<name>`, never forced.
       Tests use real worktrees of a temp repo (`TempRepo`), never the user's repos.
   - `ForemanMCPCore` + `foreman-mcp`: the stdio MCP server the plugin runs.

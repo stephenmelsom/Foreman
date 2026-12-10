@@ -3,9 +3,10 @@ import Foundation
 
 /// The kinds of event Foreman can notify about. Each can be turned off in Settings (`defaultsKey`, on by default).
 ///
-/// New kinds (e.g. session questions) add a case here and get a Settings toggle, the delivery and the click-to-open
+/// New kinds add a case here and get a Settings toggle, the delivery and the click-to-open
 /// behaviour for free.
 enum NotificationKind: String, CaseIterable, Identifiable, Sendable {
+    case question
     case review
     case merged
     case prClosed = "pr_closed"
@@ -21,6 +22,7 @@ enum NotificationKind: String, CaseIterable, Identifiable, Sendable {
     /// The Settings toggle's label.
     var settingsTitle: String {
         switch self {
+        case .question: "A session asks a question"
         case .review: "A feature is ready for review"
         case .merged: "A pull request merged"
         case .prClosed: "A pull request closed without merging"
@@ -36,6 +38,7 @@ enum NotificationKind: String, CaseIterable, Identifiable, Sendable {
     /// The notification's title.
     var title: String {
         switch self {
+        case .question: "Needs Your Answer"
         case .review: "Ready for Review"
         case .merged: "Pull Request Merged"
         case .prClosed: "Pull Request Closed"

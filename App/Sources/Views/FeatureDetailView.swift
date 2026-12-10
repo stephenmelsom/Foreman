@@ -135,7 +135,12 @@ struct FeatureDetailView: View {
             }
 
             Section("Notes") {
-                NotesTimeline(notes: detail.notes)
+                NotesTimeline(
+                    notes: detail.notes, isClosed: feature.status.isClosed,
+                    onAnswer: { [model, featureId] questionId, text in
+                        model.answer(questionId: questionId, featureId: featureId, text: text)
+                    },
+                    onMarkAnswered: { [model] questionId in model.markAnswered(questionId: questionId) })
                 AddNoteField { text in model.addNote(featureId: featureId, body: text) }
             }
         }

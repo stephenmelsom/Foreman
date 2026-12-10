@@ -13,12 +13,19 @@
             var opened: [LaunchSpec] = []
             var live: Set<String> = []
             var focused: [String] = []
+            var sent: [String] = []
         }
 
         init() {}
 
         var openedSpecs: [LaunchSpec] { state.withLock { $0.opened } }
         var focusedIds: [String] { state.withLock { $0.focused } }
+
+        var sentTexts: [String] { state.withLock { $0.sent } }
+
+        func send(text: String, to terminalId: String, pressEnter: Bool) async throws {
+            state.withLock { $0.sent.append(text) }
+        }
 
         func close(terminalId: String) {
             _ = state.withLock { $0.live.remove(terminalId) }

@@ -85,11 +85,32 @@ final class NotificationController {
     /// Where the Settings toggles live.
     let defaults: UserDefaults
     private var tracker: FeatureStateTracker
+    /// The `UserDefaults` key of the newest note id whose questions were announced (one per database).
+    private let questionKey: String
 
     init(notifier: any FeatureNotifier, defaults: UserDefaults, databasePath: String) {
         self.notifier = notifier
         self.defaults = defaults
         tracker = FeatureStateTracker(defaults: defaults, databasePath: databasePath)
+        questionKey = "notify.lastQuestion.\(databasePath)"
+    }
+
+    /// Call with every fresh read. Announces each unanswered question once, across relaunches too. The very first
+    /// time (nothing saved) it only records where to start from: "Needs You" already lists what is waiting.
+    func questionsChanged(store: FeatureStore, features: [Feature], projectNames: [Int64: String]) throws {
+        guard let seen = (defaults.object(forKey: questionKey) as? NSNumber)?.int64Value else {
+            defaults.set(NSNumber(value: try store.lastNoteId()), forKey: questionKey)
+            return
+        }
+        let questions = try store.unansweredQuestions(after: seen)
+        guard let newest = questions.last?.id else { return }
+        defaults.set(NSNumber(value: newest), forKey: questionKey)
+        for question in questions {
+            // A feature created since `features` was read is looked up on its own.
+            let known = features.first { $0.id == question.featureId }
+            guard let feature = try known ?? store.feature(id: question.featureId) else { continue }
+            post(.question, feature, projectNames, body: "\(Self.label(feature)): \(question.body)")
+        }
     }
 
     /// Call with every fresh read of the features. `statusAuthor` gives the author of a feature's latest status
