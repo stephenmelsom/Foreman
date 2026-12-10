@@ -67,6 +67,16 @@ public enum CoordinatorEvent: Sendable, Equatable {
     }
 }
 
+/// Whether an answer reached the session that asked. It is saved on the feature either way.
+public enum AnswerDelivery: Sendable, Equatable {
+    /// Typed into the feature's live session.
+    case sent
+    /// The feature has no live session to type into.
+    case noSession
+    /// There is a session, but typing into it failed (e.g. a Ghostty tab, which can't be typed into).
+    case failed(reason: String)
+}
+
 /// The app's single entry point for running features: Execute, bulk Execute, Resume, Focus, liveness, the queue and
 /// PR state refresh. Owns no UI; the app observes it.
 ///
@@ -457,6 +467,45 @@ public final class ExecutionCoordinator {
     /// Types `text` into the feature's session and presses Return (tmux sessions only).
     public func send(text: String, featureId: Int64) async throws {
         try await launcher.send(text: text, to: try terminalId(featureId: featureId))
+    }
+
+    /// Saves `text` as the user's reply to question note `questionId`, then types it into the feature's live session.
+    ///
+    /// Typing it (rather than having sessions poll for replies) reaches a session that is waiting at its prompt at
+    /// once, costs no tokens and doesn't depend on the model remembering to look. A session that is busy queues it.
+    /// Only tmux sessions can be typed into.
+    ///
+    /// Throws only if the reply couldn't be saved; delivery problems are in the result.
+    @discardableResult
+    public func answer(questionId: Int64, featureId: Int64, text: String) async throws -> AnswerDelivery {
+        let question = try store.notes(featureId: featureId).first { $0.id == questionId && $0.kind == .question }
+        guard let question else { throw StoreError.noSuchQuestion(questionId) }
+        try store.answerQuestion(noteId: questionId, author: Self.userAuthor, body: text)
+        guard let terminal = try store.runs(featureId: featureId).last?.ghosttyTerminalId else { return .noSession }
+        do {
+            // Asked now: the last poll may be seconds old, and a dead tmux pane would swallow the text.
+            guard try await launcher.poll(candidates: [terminal]).live.contains(terminal) else { return .noSession }
+            try await launcher.send(
+                text: Self.answerMessage(featureId: featureId, question: question.body, answer: text), to: terminal)
+        } catch {
+            return .failed(reason: error.localizedDescription)
+        }
+        return .sent
+    }
+
+    /// What is typed into the session: which question (its first line, shortened), then the answer. Control
+    /// characters other than newlines and tabs are dropped, so none acts as a key press. It never starts with `/` or
+    /// `!`, which claude would take as a command.
+    nonisolated static func answerMessage(featureId: Int64, question: String, answer: String) -> String {
+        func clean(_ text: String) -> String {
+            let kept = text.replacing("\r\n", with: "\n").unicodeScalars.filter {
+                $0 == "\n" || $0 == "\t" || $0.properties.generalCategory != .control
+            }
+            return String(String.UnicodeScalarView(kept)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var excerpt = clean(question).split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        if excerpt.count > 120 { excerpt = excerpt.prefix(120) + "…" }
+        return "Answer to your question on Foreman feature #\(featureId) (\"\(excerpt)\"): \(clean(answer))"
     }
 
     /// The last `lines` lines of the feature's session (tmux sessions only; for an ended one, its last screen, while

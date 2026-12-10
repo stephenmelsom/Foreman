@@ -4,15 +4,23 @@ import SwiftUI
 /// Notes oldest first, newest at the bottom.
 struct NotesTimeline: View {
     let notes: [Note]
+    /// A done or dropped feature's questions aren't offered for answering.
+    var isClosed = false
+    let onAnswer: (_ questionId: Int64, _ text: String) -> Void
+    let onMarkAnswered: (_ questionId: Int64) -> Void
 
     var body: some View {
         if notes.isEmpty {
             Text("No notes yet.")
                 .foregroundStyle(.secondary)
         } else {
+            let answered = Set(notes.compactMap(\.replyTo))
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(notes, id: \.id) { note in
                     NoteRow(note: note)
+                    if note.kind == .question, !isClosed, let id = note.id, !answered.contains(id) {
+                        AnswerField(onSend: { onAnswer(id, $0) }, onMarkAnswered: { onMarkAnswered(id) })
+                    }
                 }
             }
             .padding(.vertical, 4)
@@ -40,6 +48,11 @@ private struct NoteRow: View {
                             .foregroundStyle(.black)
                             .padding(.horizontal, 5)
                             .background(Theme.question, in: .capsule)
+                    }
+                    if note.replyTo != nil {
+                        Text("Answer")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Text(note.createdAt, format: .relative(presentation: .named))
@@ -91,6 +104,58 @@ private struct NoteRow: View {
         case .question: Theme.question
         default: note.isFromClaude ? Theme.claudeAccent : .secondary
         }
+    }
+}
+
+/// "Answer" under an unanswered question: opens a field whose text goes to the session.
+private struct AnswerField: View {
+    let onSend: (String) -> Void
+    let onMarkAnswered: () -> Void
+    @State private var isOpen = false
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if isOpen {
+                TextField("Your answer…", text: $text, axis: .vertical)
+                    .labelsHidden()
+                    .lineLimit(1...8)
+                    .focused($focused)
+                    .onSubmit(send)
+            }
+            HStack(spacing: 8) {
+                if isOpen {
+                    Button("Send", systemImage: "paperplane.fill", action: send)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(trimmed.isEmpty)
+                        .help("Save the answer and type it into the session")
+                    Button("Cancel") { isOpen = false }
+                        .buttonStyle(.bordered)
+                } else {
+                    Button("Answer", systemImage: "arrowshape.turn.up.left") {
+                        isOpen = true
+                        focused = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+                Spacer()
+                Button("Mark Answered", action: onMarkAnswered)
+                    .buttonStyle(.link)
+                    .font(.callout)
+                    .help("You already dealt with it, e.g. in the terminal: nothing is sent")
+            }
+        }
+        .padding(.leading, 34)
+    }
+
+    private func send() {
+        guard !trimmed.isEmpty else { return }
+        onSend(trimmed)
+        isOpen = false
+        text = ""
     }
 }
 

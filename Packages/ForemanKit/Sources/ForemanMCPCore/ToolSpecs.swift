@@ -134,7 +134,7 @@ extension ForemanSession {
             name: "add_note",
             description: """
                 Add a note to a feature. Use kind progress at milestones, and question for anything blocking that \
-                needs the human (then carry on with what you can, or stop).
+                needs the human (then carry on with what you can, or stop: don't poll, the answer is sent to your session).
                 """,
             properties: [
                 "id": idProp,

@@ -75,8 +75,14 @@ A status change already writes a note: put the "why" in `update_feature`'s `note
 ## Asking questions
 
 When something blocks you and only the user can decide (an ambiguous requirement, a product choice, missing
-access), add a note with `kind: "question"`. Foreman highlights question notes. Then carry on with whatever doesn't
-depend on the answer, or stop and say so in the terminal. Don't guess on decisions that are expensive to undo.
+access), add a note with `kind: "question"`. Foreman notifies the user and lists the feature under "Needs You".
+Then carry on with whatever doesn't depend on the answer, or end your turn and say so in the terminal. Don't guess
+on decisions that are expensive to undo.
+
+Don't poll for the reply. When the user answers in Foreman, it is typed into your session as a new prompt starting
+"Answer to your question on Foreman feature #N". It is also saved as a `user` note whose `reply_to` is your
+question's note, which is where you find it with `get_feature` if it couldn't be typed (Ghostty-tab sessions, or a
+session that had ended). Put everything needed to answer in the question itself, and ask one thing per note.
 
 ## Filing new work instead of widening scope
 

@@ -355,14 +355,20 @@ public struct Note: Codable, Sendable, Hashable, Identifiable {
     public var kind: NoteKind
     public var body: String
     public var createdAt: Date
+    /// The question note this one answers. Nil for every note that isn't a reply.
+    public var replyTo: Int64?
 
-    public init(id: Int64? = nil, featureId: Int64, author: String, kind: NoteKind = .note, body: String, createdAt: Date = Date()) {
+    public init(
+        id: Int64? = nil, featureId: Int64, author: String, kind: NoteKind = .note, body: String,
+        createdAt: Date = Date(), replyTo: Int64? = nil
+    ) {
         self.id = id
         self.featureId = featureId
         self.author = author
         self.kind = kind
         self.body = body
         self.createdAt = createdAt
+        self.replyTo = replyTo
     }
 
     public var isFromClaude: Bool { author.hasPrefix("claude") }
@@ -372,6 +378,7 @@ public struct Note: Codable, Sendable, Hashable, Identifiable {
         case featureId = "feature_id"
         case author, kind, body
         case createdAt = "created_at"
+        case replyTo = "reply_to"
     }
 }
 

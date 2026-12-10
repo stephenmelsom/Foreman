@@ -37,6 +37,8 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
       stores them in `runs.usage`. `ModelPricing` holds the list prices: add new models there. It is off unless
       `usageReader` is set, so tests never read the real transcripts.
     - `ExecutionCoordinator` is the app's single entry point for running features (and cleaning up their worktrees).
+    - `ExecutionCoordinator.answer` saves a `user` note with `reply_to` for a question note, then types it into the session
+      with `TerminalLauncher.send` (tmux only). "Needs You" is `FeatureStore.openQuestions`.
     - `WorktreeCleaner` (+ `WorktreeGit`) finds and removes closed features' `.claude/worktrees/<name>`, never forced.
       Tests use real worktrees of a temp repo (`TempRepo`), never the user's repos.
   - `ForemanMCPCore` + `foreman-mcp`: the stdio MCP server the plugin runs.

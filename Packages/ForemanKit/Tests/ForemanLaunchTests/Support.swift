@@ -24,9 +24,13 @@ actor FakeLauncher: TerminalLauncher {
     func useTmuxIds() { idPrefix = TmuxLauncher.sessionPrefix }
     /// Every `send`: the text and the terminal it went to.
     private(set) var sent: [(text: String, terminalId: String)] = []
+    /// Thrown by `send` while set.
+    private var sendFailure: LaunchError?
+    func setSendFailure(_ error: LaunchError?) { sendFailure = error }
 
     /// Like the real launchers: Ghostty-like ids can't be typed into, tmux-like ones record the text.
     func send(text: String, to terminalId: String, pressEnter: Bool) async throws {
+        if let sendFailure { throw sendFailure }
         guard TmuxLauncher.isSessionId(terminalId) else { throw LaunchError.unsupported("Sending text to a session") }
         guard live.contains(terminalId) else { throw LaunchError.tmux(message: "can't find session") }
         sent.append((text, terminalId))
