@@ -413,6 +413,29 @@ func fixture(_ name: String) throws -> String {
         #expect(prep.liveSessionWarning == "Session #\(run) is still running and may push more commits.")
     }
 
+    @Test func anOpenSessionIdleAtItsPromptIsNoWarning() async throws {
+        let id = try await reviewFeature()
+        try await coordinator.execute(featureId: id)
+        let run = try #require(try store.runs(featureId: id).last)
+        let projects = temp.dir.appendingPathComponent("projects")
+        let transcript = projects.appendingPathComponent("-alpha/\(run.sessionId).jsonl")
+        try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        coordinator.usageReader = TranscriptUsageReader(projectsDirectory: projects)
+
+        func record(_ type: String, stop: String? = nil) -> String {
+            let reason = stop.map { #","stop_reason":"\#($0)""# } ?? ""
+            return #"{"type":"\#(type)","message":{"content":[{"type":"text","text":"x"}]\#(reason)}}"# + "\n"
+        }
+        try Data((record("user") + record("assistant", stop: "tool_use")).utf8).write(to: transcript)
+        #expect(try await coordinator.prepareMerge(featureId: id).liveSessionRunId == run.id, "mid-turn")
+
+        try Data((record("user") + record("assistant", stop: "end_turn")).utf8).write(to: transcript)
+        #expect(try await coordinator.prepareMerge(featureId: id).liveSessionWarning == nil, "turn over")
+
+        try FileManager.default.removeItem(at: transcript)
+        #expect(try await coordinator.prepareMerge(featureId: id).liveSessionRunId == run.id, "can't tell")
+    }
+
     @Test func theDefaultMethodIsOneTheRepoAllows() async throws {
         let id = try await reviewFeature(method: .merge)
         await merger.setRepo(RepoMergeSettings(allowedMethods: [.rebase, .squash]))

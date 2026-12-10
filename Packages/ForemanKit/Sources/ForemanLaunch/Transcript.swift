@@ -173,7 +173,7 @@ public struct TranscriptUsageReader: Sendable {
         return updates
     }
 
-    private func files(sessionId: String, in directories: [URL]) -> [URL] {
+    func files(sessionId: String, in directories: [URL]) -> [URL] {
         var files: [URL] = []
         for directory in directories {
             let main = directory.appending(path: "\(sessionId).jsonl")
