@@ -166,6 +166,75 @@ private func run(id: Int64, started: String, usage: RunUsage? = nil, session id2
     }
 }
 
+/// A conversation record: `assistant` with a stop reason, or `user` with text (nil: a tool result).
+private func turn(_ type: String, stop: String? = nil, text: String? = nil, sidechain: Bool = false) -> String {
+    let content = text.map { #"[{"type":"text","text":"\#($0)"}]"# } ?? #"[{"type":"tool_result","content":"ok"}]"#
+    let reason = stop.map { #","stop_reason":"\#($0)""# } ?? ""
+    return #"{"type":"\#(type)","isSidechain":\#(sidechain),"message":{"content":\#(content)\#(reason)}}"# + "\n"
+}
+
+@Suite struct SessionActivityTests {
+    fileprivate let projects: Projects
+    init() throws { projects = try Projects() }
+
+    func activity(_ main: String, now: Date = Date()) throws -> SessionActivity {
+        try projects.write(main, "-repo/\(session).jsonl")
+        return projects.reader.activity(sessionId: session, now: now)
+    }
+
+    @Test func theLastConversationRecordDecides() throws {
+        let prompt = turn("user", text: "Build it")
+        #expect(try activity(prompt) == .working)
+        #expect(try activity(prompt + turn("assistant", stop: "tool_use")) == .working)
+        #expect(try activity(prompt + turn("assistant", stop: "tool_use") + turn("user")) == .working)
+        let done = prompt + turn("assistant", stop: "end_turn")
+        #expect(try activity(done) == .idle)
+        // Records that aren't the conversation, and local commands, say nothing.
+        #expect(try activity(done + #"{"type":"system","subtype":"turn_duration"}"# + "\n") == .idle)
+        #expect(try activity(done + turn("user", text: "<command-name>/model</command-name>")) == .idle)
+        #expect(try activity(done + turn("user", text: "<local-command-stdout>ok</local-command-stdout>")) == .idle)
+        // A sidechain record in the main transcript isn't the main thread's.
+        #expect(try activity(done + turn("assistant", stop: "tool_use", sidechain: true)) == .idle)
+        #expect(try activity(prompt + turn("user", text: "[Request interrupted by user]")) == .idle)
+        // A line still being written doesn't hide the one before it.
+        #expect(try activity(done + #"{"type":"user","mess"#) == .idle)
+    }
+
+    @Test func noTranscriptIsUnknown() {
+        #expect(projects.reader.activity(sessionId: session) == .unknown)
+        #expect(projects.reader.activity(sessionId: "not-a-uuid") == .unknown)
+    }
+
+    @Test func aSubagentStillAtWorkKeepsTheSessionWorking() throws {
+        try projects.write(turn("assistant", stop: "tool_use", sidechain: true), "-repo/\(session)/subagents/agent-a.jsonl")
+        let done = turn("user", text: "Go") + turn("assistant", stop: "end_turn")
+        #expect(try activity(done) == .working)
+        // One that hasn't written for a long while was interrupted, not working.
+        #expect(try activity(done, now: Date().addingTimeInterval(3_600)) == .idle)
+        try projects.write(turn("assistant", stop: "end_turn", sidechain: true), "-repo/\(session)/subagents/agent-a.jsonl")
+        #expect(try activity(done) == .idle)
+    }
+
+    @Test func aClearedSessionIsFollowedToItsNewTranscript() throws {
+        let cleared = "99999999-2222-3333-4444-555555555555"
+        let derived = #"{"type":"derived-from","sessions":[{"id":"\#(session)","via":"clear"}]}"# + "\n"
+        try projects.write(turn("user", text: "Go") + turn("assistant", stop: "end_turn"), "-repo/\(session).jsonl")
+        try projects.write(derived + turn("user", text: "Now this"), "-repo/\(cleared).jsonl")
+        #expect(projects.reader.activity(sessionId: session) == .working)
+        try projects.write(derived + turn("user", text: "Now this") + turn("assistant", stop: "end_turn"), "-repo/\(cleared).jsonl")
+        #expect(projects.reader.activity(sessionId: session) == .idle)
+        // A transcript that doesn't name it is someone else's.
+        try projects.write(turn("user", text: "Other"), "-repo/\(cleared).jsonl")
+        #expect(projects.reader.activity(sessionId: session) == .idle)
+    }
+
+    @Test func aLongLastRecordIsReadWhole() throws {
+        let big = String(repeating: "y", count: TranscriptUsageReader.tailBytes + 10)
+        #expect(try activity(turn("assistant", stop: "tool_use") + turn("user", text: big)) == .working)
+        #expect(try activity(turn("assistant", stop: "end_turn") + #"{"type":"system","x":"\#(big)"}"# + "\n") == .idle)
+    }
+}
+
 @Suite struct RunTotalsTests {
     @Test func sumsRunsAndMarksMissingOnes() {
         let start = Date(timeIntervalSince1970: 0)

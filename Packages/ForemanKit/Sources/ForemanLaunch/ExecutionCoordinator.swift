@@ -99,7 +99,7 @@ public final class ExecutionCoordinator {
     /// Merges PRs for the app. Nil: merging is unavailable (`MergeError.unavailable`).
     public let merger: (any PRMerger)?
     /// Features whose PR waits on GitHub after a merge from the app (auto-merge, a merge queue, a merge GitHub hasn't
-    /// reported yet), checked every `runBackgroundRefresh(merges:)`. In memory only; the merge confirmation reads the
+    /// reported yet), checked every `refreshIntervals().merges`. In memory only; the merge confirmation reads the
     /// truth again.
     public private(set) var pendingMerges: [Int64: PendingMerge] = [:]
     /// Features whose merge is running.
@@ -117,6 +117,13 @@ public final class ExecutionCoordinator {
     /// The agent types found for a repo (`AgentCatalog.discover`), read at every start and resume, so a
     /// `SubagentPolicy.only` denies those it doesn't list. None by default; the app reads the real ones.
     public var discoverAgents: @MainActor (_ repoPath: String) -> [String] = { _ in [] }
+    /// How often `runBackgroundRefresh` runs each loop, read at every tick, so a change applies within
+    /// `refreshTick` without restarting the refresh. The defaults unless the app reads Settings ▸ Polling.
+    public var refreshIntervals: @MainActor () -> RefreshIntervals = { .defaults }
+    /// How often a waiting loop checks its interval and `refreshNow` requests.
+    @ObservationIgnored var refreshTick: Duration = .seconds(1)
+    /// Loops `refreshNow` asked to run at their next tick.
+    @ObservationIgnored private var wakeRequests: Set<RefreshLoop> = []
     /// Live terminal ids the launcher reported at the last `refreshLiveness()` (plus the ones opened since).
     public private(set) var liveTerminalIds: Set<String> = []
     /// How ended terminals exited, where the launcher knows (tmux), as of the last `refreshLiveness()`.
@@ -133,7 +140,8 @@ public final class ExecutionCoordinator {
     public private(set) var livenessKnown = false
     /// Whether Claude Code trusts a repo (`ClaudeTrust.isTrusted`); replaceable for tests.
     public var trustCheck: @Sendable (String) -> Bool = { ClaudeTrust.isTrusted($0) }
-    /// Reads runs' tokens, cost and duration from Claude Code's transcripts. Nil (the default): they aren't read.
+    /// Reads Claude Code's transcripts: runs' tokens, cost and duration, and whether an open session is in a turn
+    /// (the merge confirmation warns only then). Nil (the default): they aren't read.
     @ObservationIgnored public var usageReader: TranscriptUsageReader?
     /// Finds and removes closed features' worktrees; replaceable for tests.
     @ObservationIgnored public var worktreeCleaner = WorktreeCleaner()
@@ -825,7 +833,8 @@ public final class ExecutionCoordinator {
     // MARK: - Merging
 
     /// Reads what the merge confirmation shows: the PR's state, checks, reviews and head, what the repo allows, the
-    /// project's defaults and whether a session is still open. Only for a feature in `review` with a `prUrl`.
+    /// project's defaults and whether a session may still push (`sessionMayPush`). Only for a feature in `review` with
+    /// a `prUrl`.
     /// A PR that turns out merged or closed already is recorded straight away (merged: the feature moves to `done`).
     public func prepareMerge(featureId: Int64) async throws -> MergePreparation {
         guard let merger else { throw MergeError.unavailable }
@@ -849,12 +858,22 @@ public final class ExecutionCoordinator {
         } else {
             pendingMerges[featureId] = nil
         }
-        let live = isLive(featureId: featureId) || starting.contains(featureId)
+        let busy = await sessionMayPush(featureId: featureId)
         return MergePreparation(
             featureId: featureId, featureTitle: feature.title, prUrl: url, status: pr, repo: repo,
             defaultMethod: repo.method(preferring: project.mergeMethod),
             deleteBranchByDefault: project.mergeDeletesBranch,
-            liveSessionRunId: live ? (latestRuns[featureId]?.id ?? 0) : nil)
+            liveSessionRunId: busy ? (latestRuns[featureId]?.id ?? 0) : nil)
+    }
+
+    /// Whether the feature's session could still push: it is starting, has a prompt queued, or is open and not idle
+    /// at its prompt. An open session whose transcript can't be read counts as busy.
+    private func sessionMayPush(featureId: Int64) async -> Bool {
+        if starting.contains(featureId) || queuedPrompts[featureId] != nil { return true }
+        guard isLive(featureId: featureId) else { return false }
+        guard let usageReader, let sessionId = latestRuns[featureId]?.sessionId else { return true }
+        let activity = await Task.detached(priority: .userInitiated) { usageReader.activity(sessionId: sessionId) }.value
+        return activity != .idle
     }
 
     /// Merges the PR the user confirmed (`gh pr merge … --match-head-commit <the head they saw>`), notes it (author
@@ -1058,29 +1077,41 @@ public final class ExecutionCoordinator {
         }
     }
 
-    /// Runs `refreshLiveness` every `liveness`, `refreshPRStates` every `prs` and `refreshPendingMerges` every
-    /// `merges`, until the task is cancelled. The loops are independent child tasks, so a slow `gh` never delays
-    /// liveness or the queue.
-    public func runBackgroundRefresh(
-        liveness: Duration = .seconds(3), prs: Duration = .seconds(300), merges: Duration = .seconds(20),
-        usage: Duration = .seconds(15)
-    ) async {
+    /// Runs `refreshLiveness`, `refreshPRStates`, `refreshPendingMerges` and `refreshUsage`, each every
+    /// `refreshIntervals()` of its loop, until the task is cancelled. The loops are independent child tasks, so a slow
+    /// `gh` never delays liveness or the queue.
+    public func runBackgroundRefresh() async {
         await withDiscardingTaskGroup { group in
-            group.addTask { await self.repeatEvery(liveness) { await $0.refreshLiveness() } }
-            group.addTask { await self.repeatEvery(prs) { await $0.refreshPRStates() } }
-            group.addTask { await self.repeatEvery(merges) { await $0.refreshPendingMerges() } }
-            group.addTask { await self.repeatEvery(usage) { await $0.refreshUsage() } }
+            group.addTask { await self.repeatEvery(.liveness) { await $0.refreshLiveness() } }
+            group.addTask { await self.repeatEvery(.prs) { await $0.refreshPRStates() } }
+            group.addTask { await self.repeatEvery(.merges) { await $0.refreshPendingMerges() } }
+            group.addTask { await self.repeatEvery(.usage) { await $0.refreshUsage() } }
         }
     }
 
-    /// Runs `body`, then sleeps `interval`, until the task is cancelled.
-    private func repeatEvery(_ interval: Duration, _ body: (ExecutionCoordinator) async -> Void) async {
+    /// Asks `runBackgroundRefresh` to run `loop` at its next tick, then wait a full interval again. Going through the
+    /// loop, rather than calling its refresh here, means a refresh never runs twice at once. Does nothing without a
+    /// running `runBackgroundRefresh`.
+    public func refreshNow(_ loop: RefreshLoop) {
+        wakeRequests.insert(loop)
+    }
+
+    /// Runs `body`, then waits `refreshIntervals()[loop]` (or until `refreshNow(loop)`), until the task is cancelled.
+    /// The wait is in `refreshTick` steps, so a changed interval counts from the last run straight away.
+    private func repeatEvery(_ loop: RefreshLoop, _ body: (ExecutionCoordinator) async -> Void) async {
+        let clock = ContinuousClock()
         while !Task.isCancelled {
+            wakeRequests.remove(loop)
             await body(self)
-            do {
-                try await Task.sleep(for: interval)
-            } catch {
-                return
+            let ranAt = clock.now
+            while wakeRequests.remove(loop) == nil {
+                let remaining = refreshIntervals()[loop] - (clock.now - ranAt)
+                if remaining <= .zero { break }
+                do {
+                    try await Task.sleep(for: min(remaining, refreshTick))
+                } catch {
+                    return
+                }
             }
         }
     }

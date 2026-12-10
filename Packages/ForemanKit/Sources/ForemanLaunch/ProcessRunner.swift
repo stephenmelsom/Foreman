@@ -18,7 +18,8 @@ public struct ProcessTimedOut: Error, Sendable, Equatable, LocalizedError {
 
 /// Runs a process off the calling actor and collects what it printed, with an optional timeout.
 public enum ProcessRunner {
-    /// Runs `executable` with `arguments` and `stdin` (empty if nil) and returns its exit status and output.
+    /// Runs `executable` with `arguments` and `stdin` (empty if nil) and returns its exit status and output. It gets
+    /// `environment` if given, else this process's.
     ///
     /// Pass non-ASCII text on stdin rather than as an argument: `Process` converts arguments to their file-system
     /// representation, which decomposes them (NFD).
@@ -28,11 +29,13 @@ public enum ProcessRunner {
     /// `ProcessTimedOut` straight away, without waiting for the pipes. Cancelling the calling task terminates the
     /// process too, and throws `CancellationError`.
     public static func run(
-        executable: URL, arguments: [String], stdin: Data? = nil, timeout: Duration?
+        executable: URL, arguments: [String], stdin: Data? = nil, environment: [String: String]? = nil,
+        timeout: Duration?
     ) async throws -> ProcessOutput {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
+        if let environment { process.environment = environment }
         let input = stdin.map { _ in Pipe() }
         if let input {
             // A process that exits without reading makes the write fail with EPIPE instead of killing us with SIGPIPE.

@@ -144,6 +144,107 @@ final class TempDefaults {
         #expect(notifier.posted.count == 2)
     }
 
+    /// What a PR refresh writes.
+    func refresh(_ id: Int64, _ checks: PRCheckState?, _ review: PRReviewDecision? = nil) throws {
+        try store.updateFeature(
+            id: id, FeatureChange(prState: .open, prSignals: PRSignals(checks: checks, reviewDecision: review)),
+            author: "foreman")
+        model.reload()
+    }
+
+    @Test func failingChecksAndRequestedChangesNotifyOncePerTransition() throws {
+        let p = try temp.addProject("repo")
+        let f = try reviewing(p, "Dark mode", pr: "https://x/pull/1")
+        model.reload()
+        try refresh(f, .pending, .reviewRequired)
+        #expect(notifier.posted.isEmpty)
+
+        try refresh(f, .failing, .reviewRequired)
+        model.reload()
+        #expect(notifier.posted == [
+            FeatureNotification(
+                kind: .checksFailing, featureId: f, subtitle: "repo", body: "#\(f) Dark mode has failing CI checks.")
+        ])
+
+        try refresh(f, .failing, .changesRequested)
+        model.reload()
+        #expect(notifier.kinds == [.checksFailing, .changesRequested])
+        #expect(notifier.posted[1].body == "A reviewer requested changes on #\(f) Dark mode.")
+
+        // Another launch on the same state repeats nothing.
+        let next = RecordingNotifier()
+        _ = try relaunch(notifier: next)
+        #expect(next.posted.isEmpty)
+
+        // Fixed, then broken again: a new transition.
+        try refresh(f, .passing, .approved)
+        try refresh(f, .failing, .approved)
+        #expect(notifier.kinds == [.checksFailing, .changesRequested, .checksFailing])
+    }
+
+    @Test func sendingBackForFailingChecksStillNotifies() throws {
+        let p = try temp.addProject("repo")
+        let f = try reviewing(p, "Thing", pr: "https://x/pull/1")
+        model.reload()
+        try store.updateFeature(
+            id: f,
+            FeatureChange(status: .inProgress, prState: .open, prSignals: PRSignals(checks: .failing)),
+            author: "foreman")
+        model.reload()
+        #expect(notifier.kinds == [.checksFailing])
+    }
+
+    @Test func aClosedPullRequestDoesNotReportItsChecks() throws {
+        let p = try temp.addProject("repo")
+        let f = try reviewing(p, "Closed", pr: "https://x/pull/1")
+        model.reload()
+        try store.updateFeature(
+            id: f,
+            FeatureChange(prState: .closed, prSignals: PRSignals(checks: .failing, reviewDecision: .changesRequested)),
+            author: "foreman")
+        model.reload()
+        #expect(notifier.kinds == [.prClosed])
+    }
+
+    @Test func checkAndReviewNotificationsHaveTheirOwnToggles() throws {
+        let p = try temp.addProject("repo")
+        let f = try reviewing(p, "One", pr: "https://x/pull/1")
+        let g = try reviewing(p, "Two", pr: "https://x/pull/2")
+        model.reload()
+
+        defaults.defaults.set(false, forKey: NotificationKind.checksFailing.defaultsKey)
+        try refresh(f, .failing, .changesRequested)
+        #expect(notifier.kinds == [.changesRequested])
+
+        defaults.defaults.set(true, forKey: NotificationKind.checksFailing.defaultsKey)
+        defaults.defaults.set(false, forKey: NotificationKind.changesRequested.defaultsKey)
+        try refresh(g, .failing, .changesRequested)
+        #expect(notifier.kinds == [.changesRequested, .checksFailing])
+        #expect(notifier.posted.last?.featureId == g)
+    }
+
+    @Test func stateSavedBeforeChecksWereTrackedStillDecodes() throws {
+        let p = try temp.addProject("repo")
+        let failing = try reviewing(p, "Already failing", pr: "https://x/pull/1")
+        let working = try store.createFeature(projectId: p, title: "Working", status: .inProgress).key
+        try store.updateFeature(
+            id: failing,
+            FeatureChange(prState: .open, prSignals: PRSignals(checks: .failing, reviewDecision: .changesRequested)),
+            author: "foreman")
+        let old = TempDefaults()
+        let saved = #"{"\#(failing)":{"status":"review","prState":"open"},"\#(working)":{"status":"in_progress"}}"#
+        old.defaults.set(Data(saved.utf8), forKey: "notify.lastSeen.\(temp.path)")
+        try store.updateFeature(
+            id: working, FeatureChange(status: .review, prUrl: "https://x/pull/2"), author: "claude:abc")
+
+        // The move to review proves the old state was read; what the other PR already showed isn't news.
+        let upgraded = RecordingNotifier()
+        let launched = try relaunch(notifier: upgraded, defaults: old.defaults)
+        launched.reload()
+        #expect(upgraded.kinds == [.review])
+        #expect(upgraded.posted.first?.featureId == working)
+    }
+
     @Test func eachKindCanBeTurnedOff() throws {
         let p = try temp.addProject("repo")
         let f = try store.createFeature(projectId: p, title: "Thing", status: .inProgress).key
@@ -188,7 +289,7 @@ final class TempDefaults {
             FeatureNotification(
                 kind: .launchFailed, featureId: failed, subtitle: "repo", body: "#\(failed) Broken: Ghostty isn't installed."),
             FeatureNotification(
-                kind: .sessionEnded, featureId: queued, subtitle: "repo", body: "#\(queued) Queued is still in progress."),
+                kind: .sessionEnded, featureId: queued, subtitle: "repo", body: "#\(queued) Queued: session ended while in progress."),
         ], "a session that ends after review, or of a deleted feature, says nothing")
     }
 
@@ -230,6 +331,45 @@ final class TempDefaults {
         await model.coordinator.refreshLiveness()
         #expect(notifier.posted.map(\.kind) == [.sessionEnded, .queuedStarted])
         #expect(notifier.posted.map(\.featureId) == [ids[0], ids[1]])
+    }
+
+    @Test func aStalledRunNotifiesOnceAndItsClickSelectsTheFeature() async throws {
+        let launcher = FakeLauncher()
+        let temp = try TempModel(launcher: launcher, notifier: notifier, defaults: defaults.defaults)
+        let model = temp.model
+        model.simulatedLiveIds = nil
+        let p = try temp.addProject("repo")
+        let f = try temp.store.createFeature(projectId: p, title: "Dark mode", status: .ready).key
+        model.reload()
+        try await model.coordinator.execute(featureId: f)
+
+        launcher.close(terminalId: try #require(try temp.store.runs(featureId: f).last?.ghosttyTerminalId))
+        await model.coordinator.refreshLiveness()
+        await model.coordinator.refreshLiveness()
+        let stalled = FeatureNotification(
+            kind: .sessionEnded, featureId: f, subtitle: "repo",
+            body: "#\(f) Dark mode: session ended while in progress.")
+        #expect(notifier.posted == [stalled])
+
+        // A relaunched app polling the same ended run stays quiet.
+        let next = RecordingNotifier()
+        let relaunched = try AppModel(
+            storePath: temp.path, launcher: launcher, prChecker: FakePRStatusChecker(),
+            configuration: .testing, notifier: next, notificationDefaults: defaults.defaults)
+        await relaunched.coordinator.refreshLiveness()
+        #expect(next.posted.isEmpty)
+
+        notifier.onOpen?(f)
+        #expect(model.featureSelection == [f])
+
+        // A resumed session is a new run, so its end notifies again, unless the setting is off.
+        for (enabled, total) in [(true, 2), (false, 2)] {
+            defaults.defaults.set(enabled, forKey: NotificationKind.sessionEnded.defaultsKey)
+            try await model.coordinator.resume(featureId: f)
+            launcher.close(terminalId: try #require(try temp.store.runs(featureId: f).last?.ghosttyTerminalId))
+            await model.coordinator.refreshLiveness()
+            #expect(notifier.posted.count == total)
+        }
     }
 
     // MARK: - Clicking

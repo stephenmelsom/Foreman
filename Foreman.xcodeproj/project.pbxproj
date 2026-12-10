@@ -32,10 +32,12 @@
 		7E5960A8364DA400C6762002 /* NotificationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E66BE5532DD7A98A39BBFFB5 /* NotificationController.swift */; };
 		889AD32F47F09D1627B65B8C /* ForemanLaunch in Frameworks */ = {isa = PBXBuildFile; productRef = E170687DC70BFE756F128861 /* ForemanLaunch */; };
 		8ABEB03F826E71EC9988C29E /* FeatureDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A86989F14E4816A75B1EF548 /* FeatureDetailView.swift */; };
+		982A0497240A19538A175F38 /* RefreshSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B88459B094461CC80978216 /* RefreshSettings.swift */; };
 		985164E0398100F508265544 /* MergeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D26C61D8CBD458A6733691E6 /* MergeSheet.swift */; };
 		9F676F6E237DEFE9FE8EEC33 /* LauncherSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 148D57C1A85D14893CC228D7 /* LauncherSettings.swift */; };
 		A9F228D4BF2319D0569566D3 /* Badges.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5484FA6D659A15F28665E93 /* Badges.swift */; };
 		AA6A576FE3020D6738478F76 /* MenuBarViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22261AB0BFF726D3FFCFB2E7 /* MenuBarViews.swift */; };
+		AD39F4CEFD1390BA29868D0C /* RefreshSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6C80E7D5E3418CFA0810E45 /* RefreshSettingsTests.swift */; };
 		AF19D2412AA06F57F73C33C1 /* AppConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78D93C30EC54B2464F33714D /* AppConfiguration.swift */; };
 		B4A35BEDF946C86685F2AD31 /* ForemanStore in Frameworks */ = {isa = PBXBuildFile; productRef = F6E44767FE132ED916FAB835 /* ForemanStore */; };
 		BAF931383A260587325D70A7 /* SubagentField.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2F3F3EA7F5A56D63E6390E8 /* SubagentField.swift */; };
@@ -85,6 +87,7 @@
 		6D8CAF8C8C28728995101FE7 /* ExecuteIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExecuteIntegrationTests.swift; sourceTree = "<group>"; };
 		78D93C30EC54B2464F33714D /* AppConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConfiguration.swift; sourceTree = "<group>"; };
 		795B2570A393E6FDDAA25191 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		7B88459B094461CC80978216 /* RefreshSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefreshSettings.swift; sourceTree = "<group>"; };
 		7D9F202280C03B3299CFFA91 /* ForemanTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ForemanTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		831C05DAB4340530358A92AA /* EditDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditDraft.swift; sourceTree = "<group>"; };
 		863F7AE3E4B8A5862E8087B7 /* FeatureNotification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureNotification.swift; sourceTree = "<group>"; };
@@ -115,6 +118,7 @@
 		EBBBB110E396266EDF817BD1 /* FeatureQueryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureQueryTests.swift; sourceTree = "<group>"; };
 		ED620DDB9D60BF747377105C /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		F4149C8DA861414EE8E79EAA /* WorktreeCleanupAppTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorktreeCleanupAppTests.swift; sourceTree = "<group>"; };
+		F6C80E7D5E3418CFA0810E45 /* RefreshSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RefreshSettingsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -168,6 +172,7 @@
 				D94A9C83130293F6D401C50C /* FeatureQuery.swift */,
 				148D57C1A85D14893CC228D7 /* LauncherSettings.swift */,
 				13CF796C308BBF3F08A0B975 /* MenuBarSummary.swift */,
+				7B88459B094461CC80978216 /* RefreshSettings.swift */,
 			);
 			path = Model;
 			sourceTree = "<group>";
@@ -264,6 +269,7 @@
 				22388F7C592EE30443F25D32 /* MergeAppTests.swift */,
 				DE6106B9F8A51C54B0393225 /* NotificationTests.swift */,
 				C9EFE3D8B576EBB5CA63EC51 /* QuestionAppTests.swift */,
+				F6C80E7D5E3418CFA0810E45 /* RefreshSettingsTests.swift */,
 				DC5C30D5E2F9CD533CCBF3B6 /* SessionSettingsAppTests.swift */,
 				F4149C8DA861414EE8E79EAA /* WorktreeCleanupAppTests.swift */,
 			);
@@ -407,6 +413,7 @@
 				F117B6A945717AC6305522ED /* Notes.swift in Sources */,
 				7E5960A8364DA400C6762002 /* NotificationController.swift in Sources */,
 				279AE7E6DD846C28C1F1A590 /* ProjectSettingsSheet.swift in Sources */,
+				982A0497240A19538A175F38 /* RefreshSettings.swift in Sources */,
 				D88C2388119B0B333AE26B67 /* RootView.swift in Sources */,
 				F7EAE477470A052437F9A169 /* SendBackSheet.swift in Sources */,
 				060D6E831BADA37980E82EAE /* SettingsView.swift in Sources */,
@@ -431,6 +438,7 @@
 				3321F3851B7AF2DD88D88D5C /* MergeAppTests.swift in Sources */,
 				78807388E5A7BAF80498B3D9 /* NotificationTests.swift in Sources */,
 				5C3E1E44C7F96BF8E4F5175C /* QuestionAppTests.swift in Sources */,
+				AD39F4CEFD1390BA29868D0C /* RefreshSettingsTests.swift in Sources */,
 				4124461AE801D5975E2CE19A /* SessionSettingsAppTests.swift in Sources */,
 				FF23B02AA15724CF8C395F2B /* WorktreeCleanupAppTests.swift in Sources */,
 			);

@@ -10,6 +10,8 @@ enum NotificationKind: String, CaseIterable, Identifiable, Sendable {
     case review
     case merged
     case prClosed = "pr_closed"
+    case checksFailing = "checks_failing"
+    case changesRequested = "changes_requested"
     case queuedStarted = "queued_started"
     case launchFailed = "launch_failed"
     case sessionEnded = "session_ended"
@@ -24,6 +26,8 @@ enum NotificationKind: String, CaseIterable, Identifiable, Sendable {
         case .review: "A feature is ready for review"
         case .merged: "A pull request merged"
         case .prClosed: "A pull request closed without merging"
+        case .checksFailing: "A pull request's checks failed"
+        case .changesRequested: "A reviewer requested changes"
         case .queuedStarted: "A queued feature started"
         case .launchFailed: "A queued feature failed to start"
         case .sessionEnded: "A session ended before review"
@@ -38,6 +42,8 @@ enum NotificationKind: String, CaseIterable, Identifiable, Sendable {
         case .review: "Ready for Review"
         case .merged: "Pull Request Merged"
         case .prClosed: "Pull Request Closed"
+        case .checksFailing: "Checks Failing"
+        case .changesRequested: "Changes Requested"
         case .queuedStarted: "Queued Feature Started"
         case .launchFailed: "Couldn't Start Feature"
         case .sessionEnded: "Session Ended"
