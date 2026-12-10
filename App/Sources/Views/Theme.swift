@@ -93,4 +93,18 @@ enum Theme {
     static let warningBackground = Color.orange.opacity(0.12)
     /// Soft fill behind the definition of done.
     static let contractBackground = Color(nsColor: .quaternarySystemFill)
+
+    /// Project colours, so cross-project lists show at a glance which project a feature belongs to. Ids are
+    /// sequential, so the first `projectPalette.count` projects all get different colours.
+    static let projectPalette: [Color] = [.blue, .orange, .pink, .teal, .indigo, .brown, .mint, .cyan, .yellow, .purple]
+
+    static func color(forProject id: Int64) -> Color {
+        projectPalette[projectPaletteIndex(id)]
+    }
+
+    /// `id` mod the palette size, never negative (views fall back to id -1 for a project without one).
+    static func projectPaletteIndex(_ id: Int64) -> Int {
+        let count = Int64(projectPalette.count)
+        return Int((id % count + count) % count)
+    }
 }

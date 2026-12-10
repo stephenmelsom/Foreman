@@ -65,6 +65,19 @@ struct TagBadge: View {
     }
 }
 
+/// A project's name in a capsule tinted with its colour, for lists that mix projects.
+struct ProjectTag: View {
+    let id: Int64
+    let name: String
+
+    var body: some View {
+        TagBadge(title: name, systemImage: "folder.fill", color: Theme.color(forProject: id))
+            .lineLimit(1)
+            .help(name)
+            .accessibilityLabel("Project: \(name)")
+    }
+}
+
 /// The PR's checks rollup, review decision and merge conflicts, as of the last PR refresh: capsules with titles, or
 /// (`compact`) just the tinted symbols, for list rows. Shows nothing for a PR without checks, a decision or conflicts
 /// ("review required" is no decision yet, so it shows nothing either).

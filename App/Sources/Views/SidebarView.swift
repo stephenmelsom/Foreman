@@ -23,7 +23,7 @@ struct SidebarView: View {
 
             Section("Projects") {
                 ForEach(model.projects, id: \.id) { project in
-                    ProjectRow(name: project.name, openCount: model.openCount(projectId: project.id ?? -1))
+                    ProjectRow(id: project.id ?? -1, name: project.name, openCount: model.openCount(projectId: project.id ?? -1))
                         .tag(SidebarItem.project(project.id ?? -1))
                         .contextMenu {
                             Button("Settings…") {
@@ -73,11 +73,17 @@ struct SidebarView: View {
 }
 
 private struct ProjectRow: View {
+    let id: Int64
     let name: String
     let openCount: Int
 
     var body: some View {
-        Label(name, systemImage: "folder")
-            .badge(openCount)
+        Label {
+            Text(name)
+        } icon: {
+            Image(systemName: "folder.fill")
+                .foregroundStyle(Theme.color(forProject: id))
+        }
+        .badge(openCount)
     }
 }
