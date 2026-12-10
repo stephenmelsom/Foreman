@@ -39,6 +39,9 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
       sheet warns only about a session that may still push, not one idle at its prompt. Both are off unless
       `usageReader` is set, so tests never read the real transcripts.
     - `ExecutionCoordinator` is the app's single entry point for running features (and cleaning up their worktrees).
+      `runBackgroundRefresh` polls liveness, PRs, pending merges and usage, each at its `refreshIntervals()` interval
+      (`RefreshIntervals`, read every tick; the app's come from Settings ▸ Polling via `RefreshSettings`), and
+      `refreshNow(_:)` runs one loop at its next tick, never concurrently with itself.
     - `WorktreeCleaner` (+ `WorktreeGit`) finds and removes closed features' `.claude/worktrees/<name>`, never forced.
       Tests use real worktrees of a temp repo (`TempRepo`), never the user's repos.
   - `ForemanMCPCore` + `foreman-mcp`: the stdio MCP server the plugin runs.

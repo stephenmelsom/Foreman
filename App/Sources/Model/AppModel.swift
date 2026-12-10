@@ -130,6 +130,7 @@ final class AppModel {
         if configuration.readsUserDefaults {
             coordinator.globalSettings = { AppSettings.globalSettings() }
             coordinator.discoverAgents = { AgentCatalog.discover(repoPath: $0) }
+            coordinator.refreshIntervals = { RefreshSettings.intervals() }
         }
         watcher = configuration.watchChanges ? try? ChangeWatcher(store: store) : nil
         if let notifier = notifier ?? (configuration.postNotifications ? UserNotificationsNotifier() : nil) {
@@ -201,6 +202,14 @@ final class AppModel {
     func stop() {
         tasks.forEach { $0.cancel() }
         tasks = []
+    }
+
+    /// Whether Check Pull Requests Now can do anything: only while the background refresh runs.
+    var canCheckPullRequestsNow: Bool { configuration.backgroundRefresh }
+
+    /// Polls every watched PR at the background refresh's next tick, instead of after the rest of its interval.
+    func checkPullRequestsNow() {
+        coordinator.refreshNow(.prs)
     }
 
     // MARK: - Reading

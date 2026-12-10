@@ -4,8 +4,8 @@ import ForemanStore
 import SwiftUI
 import UserNotifications
 
-/// The Settings window: the default model, where sessions run, where the database lives, and which events post
-/// notifications.
+/// The Settings window: the default model, where sessions run, how often Foreman polls, where the database lives, and
+/// which events post notifications.
 struct SettingsView: View {
     let databasePath: String
     let configuration: AppConfiguration?
@@ -80,6 +80,8 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            PollingSettings()
+
             Section("Menu Bar") {
                 Toggle("Show Foreman in the menu bar", isOn: $showsMenuBarExtra)
                 Text(
@@ -121,6 +123,84 @@ struct SettingsView: View {
         // whole Form (fixedSize) made it taller than the screen once the sections outgrew it, with no way to scroll.
         .frame(width: 520)
         .frame(minHeight: 320, idealHeight: 640, maxHeight: .infinity)
+    }
+}
+
+/// How often each background loop polls (`RefreshSettings`). The coordinator reads them at every tick, so a change
+/// applies within a second.
+private struct PollingSettings: View {
+    var body: some View {
+        Section {
+            PollingIntervalField(loop: .prs, title: "Pull requests", inMinutes: true)
+            PollingIntervalField(loop: .liveness, title: "Sessions and queue", inMinutes: false)
+            PollingIntervalField(loop: .usage, title: "Usage and cost", inMinutes: false)
+            PollingIntervalField(loop: .merges, title: "Merges in progress", inMinutes: false)
+            HStack {
+                Spacer()
+                Button("Restore Defaults") { RefreshSettings.restoreDefaults() }
+            }
+        } header: {
+            Text("Polling")
+        } footer: {
+            Text(
+                "Pull requests: checks, reviews, conflicts and merges, through gh; shorter intervals use more of your GitHub API quota. Sessions and queue: when a session ends and a queued feature can start. Usage and cost: read from the transcripts. Merges in progress: a PR merged from Foreman that GitHub hasn't reported merged yet. Feature ▸ Check Pull Requests Now (⇧⌘R) polls the pull requests at once."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// One loop's interval: a number field and stepper, in minutes or seconds, stored in seconds and kept in its range.
+private struct PollingIntervalField: View {
+    let loop: RefreshLoop
+    let title: String
+    let inMinutes: Bool
+    @AppStorage private var stored: Int
+
+    init(loop: RefreshLoop, title: String, inMinutes: Bool) {
+        self.loop = loop
+        self.title = title
+        self.inMinutes = inMinutes
+        _stored = AppStorage(wrappedValue: 0, RefreshSettings.key(loop))
+    }
+
+    private var scale: Int { inMinutes ? 60 : 1 }
+
+    private var range: ClosedRange<Int> {
+        let seconds = RefreshSettings.range(loop)
+        return (seconds.lowerBound / scale)...(seconds.upperBound / scale)
+    }
+
+    private var value: Binding<Int> {
+        Binding(
+            get: { RefreshSettings.seconds(loop, stored: stored) / scale },
+            // Clamp in the field's own unit first: a huge number of minutes would overflow when made seconds.
+            set: { stored = min(max($0, range.lowerBound), range.upperBound) * scale })
+    }
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack(spacing: 6) {
+                TextField(title, value: value, format: .number)
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 56)
+                Stepper(title, value: value, in: range)
+                    .labelsHidden()
+                Text(unit)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 56, alignment: .leading)
+            }
+        }
+        .help("Default: \(RefreshSettings.defaultSeconds(loop) / scale) \(inMinutes ? "min" : "s"). Range: \(range.lowerBound)–\(range.upperBound).")
+    }
+
+    private var unit: String {
+        let count = value.wrappedValue
+        if inMinutes { return count == 1 ? "minute" : "minutes" }
+        return count == 1 ? "second" : "seconds"
     }
 }
 

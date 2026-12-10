@@ -118,6 +118,9 @@ struct ForemanCommands: Commands {
             Divider()
             Button("Reload") { model.reload() }
                 .keyboardShortcut("r")
+            Button("Check Pull Requests Now") { model.checkPullRequestsNow() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(!model.canCheckPullRequestsNow)
         }
     }
 }
