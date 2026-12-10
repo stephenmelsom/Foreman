@@ -186,8 +186,9 @@ import ForemanStore
         #expect(last.author == "foreman")
         #expect(last.body == "Review → In Progress: changes requested: CI checks failing: CI / test")
         #expect(try foremanNotes(id).isEmpty)
-        // It left review, so the second refresh didn't ask again.
-        #expect(await prs.asked.count == 1)
+        // In progress, the second refresh still asks (for a merge or close) but writes nothing for an open PR.
+        #expect(await prs.asked.count == 2)
+        #expect(try store.notes(featureId: id).last == last)
     }
 
     @Test func sendBackIsOffByDefaultAndPersists() throws {
@@ -221,6 +222,65 @@ import ForemanStore
         #expect(f.prState == nil)
         #expect(f.prChecks == nil)
         #expect(f.prReviewDecision == nil)
+    }
+
+    /// Sent back for changes, then merged on GitHub without returning to review: the poll still finds the merge.
+    @Test func aPRMergedWhileInProgressMovesToDone() async throws {
+        let id = try featureInReview()
+        try store.updateFeature(id: id, FeatureChange(status: .inProgress, statusNote: "merge conflicts"), author: "user")
+        await prs.set(url, .merged)
+        await coordinator.refreshPRStates()
+
+        let f = try #require(try store.feature(id: id))
+        #expect(f.status == .done)
+        #expect(f.prState == .merged)
+        #expect(try store.notes(featureId: id).last?.body == "In Progress → Done: pull request merged")
+        #expect(coordinator.lastError == nil)
+    }
+
+    /// In progress, an open PR is the session's business: no badges, no notes, no status change.
+    @Test func anOpenPRInProgressWritesNothing() async throws {
+        let id = try featureInReview(sendBack: true)
+        try store.updateFeature(id: id, FeatureChange(status: .inProgress), author: "user")
+        let notesBefore = try store.notes(featureId: id).count
+        await prs.set(url, PRStatus(state: .open, checks: .failing, reviewDecision: .changesRequested, failingChecks: ["x"]))
+        await coordinator.refreshPRStates()
+
+        let f = try #require(try store.feature(id: id))
+        #expect(f.status == .inProgress)
+        #expect(f.prState == nil)
+        #expect(f.prChecks == nil)
+        #expect(try store.notes(featureId: id).count == notesBefore)
+
+        // Back in review, the failing checks are a transition like any other.
+        try store.updateFeature(id: id, FeatureChange(status: .review), author: "claude")
+        await coordinator.refreshPRStates()
+        #expect(try store.feature(id: id)?.status == .inProgress)
+        #expect(try store.notes(featureId: id).last?.body.hasPrefix("Review → In Progress: changes requested: CI checks failing: x") == true)
+    }
+
+    @Test func aPRClosedWhileInProgressIsNoted() async throws {
+        let id = try featureInReview()
+        try store.updateFeature(id: id, FeatureChange(status: .inProgress), author: "user")
+        await prs.set(url, .closed)
+        await coordinator.refreshPRStates()
+        await coordinator.refreshPRStates()
+        let f = try #require(try store.feature(id: id))
+        #expect(f.status == .inProgress)
+        #expect(f.prState == .closed)
+        #expect(try foremanNotes(id).map(\.body) == ["The pull request was closed without merging: \(url)"])
+    }
+
+    /// Features without a PR, or not in review or in progress, aren't asked about.
+    @Test func onlyFeaturesWithAPRInReviewOrInProgressAreChecked() async throws {
+        let id = try featureInReview()
+        let p = try #require(try store.feature(id: id)?.projectId)
+        _ = try store.createFeature(projectId: p, title: "No PR", status: .inProgress)
+        let ready = try store.createFeature(projectId: p, title: "Ready", status: .ready).id!
+        try store.updateFeature(id: ready, FeatureChange(prUrl: "https://github.com/o/r/pull/77"), author: "user")
+        await prs.set(url, .open)
+        await coordinator.refreshPRStates()
+        #expect(await prs.asked == [url])
     }
 
     @Test func closedIsNotedOnceEvenIfItsChecksChange() async throws {

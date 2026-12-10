@@ -494,6 +494,10 @@ public final class ExecutionCoordinator {
     /// For features in `review` with a `prUrl`: records the PR's state, checks rollup and review decision, moves merged
     /// ones to `done` and notes closed ones.
     ///
+    /// Features in `in_progress` with a `prUrl` (sent back for changes, or a session that pushed again without setting
+    /// `review`) are checked too, but only for a merge (to `done`) or a close (noted): an open PR there writes nothing,
+    /// so its checks and review are recorded, and their transitions noted, once it is back in review.
+    ///
     /// When an open PR's checks turn failing, or a reviewer requests changes, it writes one `foreman` note naming the
     /// failing checks, or, if the project has `sendBackOnFailure`, sends the feature back to In Progress with that as
     /// the reason. Only a transition does that: a poll that finds the same state writes nothing.
@@ -501,16 +505,16 @@ public final class ExecutionCoordinator {
     /// `gh` is slow, so every write is guarded: it only happens if the feature is still in review with the PR URL and
     /// PR fields that were checked. A feature that changed meanwhile is skipped silently.
     public func refreshPRStates() async {
-        let reviewing: [Feature]
+        let watched: [Feature]
         do {
-            reviewing = try store.features(statuses: [.review])
+            watched = try store.features(statuses: [.review, .inProgress])
         } catch {
             lastError = error.localizedDescription
             return
         }
-        let inReview = Set(reviewing.compactMap(\.id))
+        let inReview = Set(watched.filter { $0.status == .review }.compactMap(\.id))
         pendingMerges = pendingMerges.filter { inReview.contains($0.key) }
-        for feature in reviewing {
+        for feature in watched {
             await refreshPRState(of: feature)
         }
     }
@@ -534,15 +538,18 @@ public final class ExecutionCoordinator {
         guard let id = feature.id, let checked = feature.prUrl else { return }
         let url = checked.trimmingCharacters(in: .whitespaces)
         guard !url.isEmpty else { return }
+        let seenStatus = feature.status
         let seenState = feature.prState
         let seenSignals = feature.prSignals
         let unchanged: @Sendable (Feature) -> Bool = {
-            $0.status == .review && $0.prUrl == checked && $0.prState == seenState && $0.prSignals == seenSignals
+            $0.status == seenStatus && $0.prUrl == checked && $0.prState == seenState && $0.prSignals == seenSignals
         }
         do {
             let status = try await prChecker.status(of: url)
             if status.state != .open { pendingMerges[id] = nil }
             guard status.state != seenState || status.signals != seenSignals else { return }
+            // In progress, only a merge or a close is news: the session is still working on an open PR.
+            guard seenStatus == .review || status.state != .open else { return }
             switch status.state {
             case .merged:
                 do {
