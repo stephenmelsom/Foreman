@@ -89,6 +89,10 @@ import ForemanStore
         #expect(focus.contains("number -1728"))
         #expect(focus.contains("activate"))
         #expect(GhosttyScript.liveTerminalIds.contains("set ids to id of terminals"))
+        let byTTY = GhosttyScript.focus(tty: "/dev/ttys011")
+        #expect(byTTY.contains("focus (first terminal whose tty is \"/dev/ttys011\")"))
+        #expect(byTTY.contains("number -1728"))
+        #expect(byTTY.contains("activate"))
     }
 
     @Test func parsing() throws {

@@ -91,9 +91,18 @@ public enum GhosttyScript {
     /// Focuses the terminal (its window and tab come to the front) and activates Ghostty.
     /// Fails with -1728 if no terminal has that id.
     public static func focus(terminalId: String) -> String {
-        let terminal = "first terminal whose id is \(literal(terminalId))"
+        focus(whose: "id", is: terminalId)
+    }
+
+    /// Focuses the terminal on `tty` (`/dev/ttys011`), as `focus(terminalId:)`. Fails with -1728 if there is none.
+    public static func focus(tty: String) -> String {
+        focus(whose: "tty", is: tty)
+    }
+
+    private static func focus(whose property: String, is value: String) -> String {
+        let terminal = "first terminal whose \(property) is \(literal(value))"
         return tell([
-            "if not (exists (\(terminal))) then error \"No Ghostty terminal has id \" & \(literal(terminalId)) & \".\" number -1728",
+            "if not (exists (\(terminal))) then error \"No Ghostty terminal has \(property) \" & \(literal(value)) & \".\" number -1728",
             "focus (\(terminal))",
             "activate",
         ])
