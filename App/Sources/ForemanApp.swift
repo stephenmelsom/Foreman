@@ -1,3 +1,4 @@
+import AppKit
 import ForemanStore
 import Foundation
 import SwiftUI
@@ -6,6 +7,19 @@ import SwiftUI
 struct ForemanApp: App {
     /// Built once at launch; a database that won't open shows an error window instead.
     @State private var launch = LaunchState.make()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @AppStorage(MenuBarSettings.enabledKey) private var showsMenuBarExtra = true
+
+    /// The menu bar item exists only with a model to show.
+    ///
+    /// SwiftUI writes the value back as it updates the scene, so only a change is stored: storing the same value
+    /// invalidates the app's scenes again, for ever.
+    private var menuBarInserted: Binding<Bool> {
+        guard case .ready = launch else { return .constant(false) }
+        return Binding(
+            get: { showsMenuBarExtra },
+            set: { if $0 != showsMenuBarExtra { showsMenuBarExtra = $0 } })
+    }
 
     var body: some Scene {
         Window("Foreman", id: "main") {
@@ -26,6 +40,16 @@ struct ForemanApp: App {
         .commands {
             if case .ready(let model) = launch {
                 ForemanCommands(model: model)
+            }
+        }
+
+        MenuBarExtra(isInserted: menuBarInserted) {
+            if case .ready(let model) = launch {
+                MenuBarMenu(model: model)
+            }
+        } label: {
+            if case .ready(let model) = launch {
+                MenuBarLabel(model: model) { delegate.hasMenuBarExtra = true }
             }
         }
 
@@ -77,7 +101,10 @@ struct ForemanCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Feature…") { model.activeSheet = .newFeature(projectId: model.defaultProjectIdForNewFeature) }
+            Button("New Feature…") {
+                model.activeSheet = .newFeature(projectId: model.defaultProjectIdForNewFeature)
+                model.showMainWindow()
+            }
                 .keyboardShortcut("n")
                 .disabled(model.projects.isEmpty)
             Button("Add Project…") { model.addProjectWithPanel() }
@@ -92,5 +119,17 @@ struct ForemanCommands: Commands {
             Button("Reload") { model.reload() }
                 .keyboardShortcut("r")
         }
+    }
+}
+
+/// Keeps Foreman running (liveness, PR polling, notifications) after its window closes, while the menu bar item is
+/// there to bring it back. Without it, closing the window quits.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Set once the menu bar item is up.
+    var hasMenuBarExtra = false
+    var defaults = UserDefaults.standard
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !(hasMenuBarExtra && MenuBarSettings.isEnabled(in: defaults))
     }
 }

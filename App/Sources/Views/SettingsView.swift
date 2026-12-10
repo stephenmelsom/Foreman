@@ -15,6 +15,7 @@ struct SettingsView: View {
     @AppStorage(AppSettings.defaultModelKey) private var defaultModel = ""
     @AppStorage(AppSettings.defaultEffortKey) private var defaultEffort = ""
     @AppStorage(AppSettings.defaultSubagentsKey) private var defaultSubagents = ""
+    @AppStorage(MenuBarSettings.enabledKey) private var showsMenuBarExtra = true
 
     private var effortBinding: Binding<ClaudeEffort?> {
         Binding(
@@ -77,6 +78,18 @@ struct SettingsView: View {
                 Text("Sessions already running stay where they started until they end.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            Section("Menu Bar") {
+                Toggle("Show Foreman in the menu bar", isOn: $showsMenuBarExtra)
+                Text(
+                    showsMenuBarExtra
+                        ? "Closing the window keeps Foreman running, so sessions and pull requests are still watched. Quit from the menu bar or with ⌘Q."
+                        : "Closing the window quits Foreman."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             Section("Database") {

@@ -323,6 +323,26 @@ public final class FeatureStore: Sendable {
         }
     }
 
+    /// Per feature that isn't done or dropped, its latest `question` note, unless a `user` note (a reply, or a status
+    /// change the user made) came after it.
+    public func openQuestions() throws -> [Int64: Note] {
+        let notes = try dbPool.read { db in
+            try Note.fetchAll(
+                db,
+                sql: """
+                    SELECT q.* FROM notes q JOIN features f ON f.id = q.feature_id
+                    WHERE q.kind = ? AND f.status NOT IN (?, ?)
+                    AND NOT EXISTS (
+                        SELECT 1 FROM notes r WHERE r.feature_id = q.feature_id AND r.author = ? AND r.id > q.id)
+                    ORDER BY q.id
+                    """,
+                arguments: [
+                    NoteKind.question.rawValue, FeatureStatus.done.rawValue, FeatureStatus.dropped.rawValue, "user",
+                ])
+        }
+        return Dictionary(notes.map { ($0.featureId, $0) }, uniquingKeysWith: { _, newer in newer })
+    }
+
     /// The newest note time per feature: drives the list's "recent activity" dot.
     public func lastNoteDates() throws -> [Int64: Date] {
         try dbPool.read { db in

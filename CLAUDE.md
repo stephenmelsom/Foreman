@@ -34,6 +34,8 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
       Tests use real worktrees of a temp repo (`TempRepo`), never the user's repos.
   - `ForemanMCPCore` + `foreman-mcp`: the stdio MCP server the plugin runs.
 - `App/Sources`: the SwiftUI app (macOS 26). `App/Tests`: Swift Testing (`@testable import Foreman`).
+  - Menu bar extra: `MenuBarViews` renders `MenuBarSummary`. While it is on, closing the window doesn't quit
+    (`AppDelegate`). Store the `isInserted` value only when it changes, or SwiftUI rebuilds the scenes for ever.
   - `Notifications/`: macOS notifications. `NotificationKind` lists the events (each has a Settings toggle);
     `FeatureStateTracker` finds status/PR changes against a last-seen state kept in `UserDefaults`, and
     `ExecutionCoordinator.onEvent` reports queue starts, queued launch failures and ended sessions. Tests pass a
