@@ -41,12 +41,21 @@ final class TmuxSandbox {
     let viewer = FakeViewer()
     let launcher: TmuxLauncher
 
-    init(tabPerSession: Bool = false) throws {
+    /// - Parameter environment: tmux's environment, if not the test process's.
+    init(tabPerSession: Bool = false, environment: [String: String]? = nil) throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("foreman-tmux-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         launcher = TmuxLauncher(
             executable: Self.executable, socketName: socket, supportDirectory: dir.appendingPathComponent("support"),
-            viewer: viewer, shell: "/bin/zsh", shellOptions: ["-f"], tabPerSession: { tabPerSession })
+            viewer: viewer, shell: "/bin/zsh", shellOptions: ["-f"], tabPerSession: { tabPerSession },
+            environment: environment)
+    }
+
+    /// The test process's environment in the C locale, like an app opened from the Finder, which gets no `LANG`.
+    static var cLocaleEnvironment: [String: String] {
+        var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("LC_") && $0.key != "LANG" }
+        environment["LC_ALL"] = "C"
+        return environment
     }
 
     deinit {
@@ -171,6 +180,22 @@ struct TmuxLauncherTests {
             error: .tmux(message: "session foreman-4 is already running."))
         ) {
             try await box.launcher.open([box.spec(5, "cat"), box.spec(4, "cat")], newWindow: false)
+        }
+    }
+
+    /// Regression: in the C locale tmux printed the `list-panes` field separators (tabs) as `_`, so every session
+    /// looked ended, and Execute ran into tmux's "duplicate session" instead of seeing the live one.
+    @Test func seesSessionsWhenTheAppHasNoUTF8Locale() async throws {
+        let box = try TmuxSandbox(environment: TmuxSandbox.cLocaleEnvironment)
+        _ = try await box.launcher.open(
+            [box.spec(1, "cat"), box.spec(2, "zsh -f -c 'exit 3'")], newWindow: false)
+
+        try await box.eventually("the second command ended") {
+            try await box.launcher.poll(candidates: []).exits["foreman-2"] == TerminalExit(status: 3)
+        }
+        #expect(try await box.launcher.poll(candidates: []).live == ["foreman-1"])
+        await #expect(throws: LaunchError.tmux(message: "session foreman-1 is already running.")) {
+            try await box.launcher.open([box.spec(1, "cat")], newWindow: false)
         }
     }
 

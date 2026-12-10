@@ -64,17 +64,18 @@ public final class TmuxLauncher: TerminalLauncher {
     ///   - socketName: the `-L` socket; tests use a throwaway one.
     ///   - viewer: opens and raises the Ghostty tabs that attach to sessions.
     ///   - tabPerSession: read at each `open`: whether Execute also opens a tab per session.
+    ///   - environment: tmux's environment, if not this process's (tests use it to run tmux as a GUI app would).
     public init(
         executable: URL?, socketName: String = "foreman", supportDirectory: URL, viewer: any TerminalViewer,
         shell: String = TmuxLauncher.loginShell(), shellOptions: [String] = ["-l", "-i"],
-        tabPerSession: @escaping @Sendable () -> Bool = { false }
+        tabPerSession: @escaping @Sendable () -> Bool = { false }, environment: [String: String]? = nil
     ) {
         self.shellOptions = shellOptions
         self.supportDirectory = supportDirectory
         self.server = executable.map {
             TmuxServer(
                 executable: $0, socketName: socketName,
-                configPath: supportDirectory.appendingPathComponent("tmux.conf").path)
+                configPath: supportDirectory.appendingPathComponent("tmux.conf").path, environment: environment)
         }
         self.viewer = viewer
         self.shell = shell
@@ -348,14 +349,20 @@ public struct TmuxServer: Sendable {
     public var executable: URL
     public var socketName: String
     public var configPath: String
+    /// tmux's environment; nil for this process's.
+    public var environment: [String: String]? = nil
     public var timeout: Duration = .seconds(10)
 
-    /// Runs `tmux -L <socket> -f <config> <arguments>` and returns whatever happened.
+    /// Runs `tmux -u -L <socket> -f <config> <arguments>` and returns whatever happened.
+    ///
+    /// `-u` because an app opened from the Finder or Dock has no `LANG`/`LC_*`, and in a non-UTF-8 locale tmux
+    /// prints every non-printable character of a format as `_`: the tabs between `list-panes -F` fields with them,
+    /// so no session would parse and every one would look ended (and Execute would hit "duplicate session").
     func run(_ arguments: [String], stdin: Data? = nil) async throws(LaunchError) -> ProcessOutput {
         do {
             return try await ProcessRunner.run(
-                executable: executable, arguments: ["-L", socketName, "-f", configPath] + arguments, stdin: stdin,
-                timeout: timeout)
+                executable: executable, arguments: ["-u", "-L", socketName, "-f", configPath] + arguments, stdin: stdin,
+                environment: environment, timeout: timeout)
         } catch let error as ProcessTimedOut {
             throw .tmux(message: error.localizedDescription)
         } catch {
