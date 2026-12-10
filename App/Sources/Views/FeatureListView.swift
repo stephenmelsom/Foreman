@@ -54,7 +54,7 @@ struct FeatureListView: View {
             if sections.isEmpty { EmptyListView(model: model) }
         }
         .searchable(text: $model.searchText, prompt: "Search features")
-        .safeAreaInset(edge: .top, spacing: 0) {
+        .safeAreaBar(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 if let error = model.bannerError {
                     ErrorBanner(message: error) { model.dismissBannerError() }
@@ -98,7 +98,8 @@ struct FeatureListView: View {
     }
 }
 
-/// What all of a project's runs used.
+/// What all of a project's runs used. It sits in a `safeAreaBar`, whose scroll edge effect is its backdrop: a
+/// material background of its own would spread up under the toolbar and only be as wide as the text.
 private struct ProjectTotalsBar: View {
     let totals: RunTotals
 
@@ -107,9 +108,9 @@ private struct ProjectTotalsBar: View {
             UsageRow(title: "All \(totals.runs) \(totals.runs == 1 ? "run" : "runs")", totals: totals)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 6)
-                .background(.bar)
         }
     }
 }
@@ -198,7 +199,8 @@ private struct ErrorBanner: View {
                 .help("Dismiss")
         }
         .padding(10)
-        .background(Theme.warningBackground)
+        // A ShapeStyle background reaches into the safe area by default: in the top bar that tints the toolbar.
+        .background(Theme.warningBackground, ignoresSafeAreaEdges: [])
     }
 }
 
