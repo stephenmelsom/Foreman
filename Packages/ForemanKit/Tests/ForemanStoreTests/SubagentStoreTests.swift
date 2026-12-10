@@ -172,4 +172,28 @@ import Testing
         #expect(try store.feature(id: 1)?.subagents == nil)
         #expect(try store.runs(featureId: 1).first?.subagents == nil)
     }
+
+    /// A database from before conflict tracking: projects resolve conflicts, features' conflict state is unknown.
+    @Test func v9MigrationAddsConflictColumns() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("foreman-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let path = dir.appendingPathComponent("foreman.db").path
+        do {
+            let queue = try DatabaseQueue(path: path)
+            try FeatureStore.migrator.migrate(queue, upTo: "v8-run-usage")
+            try queue.write { db in
+                try db.execute(
+                    sql: "INSERT INTO projects (name, repo_path, created_at) VALUES ('p', '/p', ?)", arguments: [Date()])
+                try db.execute(
+                    sql: "INSERT INTO features (project_id, title, pr_checks, created_at, updated_at) VALUES (1, 'f', 'passing', ?, ?)",
+                    arguments: [Date(), Date()])
+            }
+        }
+        let store = try FeatureStore(path: path)
+        #expect(try store.project(id: 1)?.resolveConflicts == true)
+        let feature = try #require(try store.feature(id: 1))
+        #expect(feature.prConflicting == nil)
+        #expect(feature.prSignals == PRSignals(checks: .passing))
+    }
 }

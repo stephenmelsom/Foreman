@@ -192,6 +192,23 @@ final class TempDefaults {
         ], "a session that ends after review, or of a deleted feature, says nothing")
     }
 
+    @Test func aConflictSendBackNotifies() throws {
+        let p = try temp.addProject("repo")
+        let id = try store.createFeature(projectId: p, title: "Clash", status: .inProgress).key
+        model.reload()
+
+        model.coordinator.onEvent?(.conflictSentBack(featureId: id))
+        #expect(notifier.posted == [
+            FeatureNotification(
+                kind: .mergeConflict, featureId: id, subtitle: "repo",
+                body: "#\(id) Clash conflicts with its base branch: sent back to resolve them."),
+        ])
+
+        defaults.defaults.set(false, forKey: NotificationKind.mergeConflict.defaultsKey)
+        model.coordinator.onEvent?(.conflictSentBack(featureId: id))
+        #expect(notifier.posted.count == 1)
+    }
+
     @Test func queuedStartAndSessionEndThroughTheRealCoordinator() async throws {
         let launcher = FakeLauncher()
         let temp = try TempModel(launcher: launcher, notifier: notifier, defaults: defaults.defaults)

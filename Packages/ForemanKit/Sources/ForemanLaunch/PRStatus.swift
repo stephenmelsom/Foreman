@@ -2,27 +2,39 @@ import Foundation
 import ForemanStore
 
 public protocol PRStatusChecker: Sendable {
-    /// The PR's state, checks and review decision, via `gh pr view <url> --json state,statusCheckRollup,reviewDecision`.
+    /// The PR's state, checks, review decision, mergeability and base branch, via
+    /// `gh pr view <url> --json state,statusCheckRollup,reviewDecision,mergeable,baseRefName`.
     func status(of prUrl: String) async throws -> PRStatus
 }
 
 /// What one look at a pull request found.
 public struct PRStatus: Sendable, Hashable {
     public var state: PRState
-    /// The checks rollup and the review decision.
+    /// The checks rollup, the review decision and whether it conflicts with its base (nil while GitHub says
+    /// `UNKNOWN`, which is common right after a push).
     public var signals: PRSignals
     /// The names of the checks that failed (`Workflow / job` for Actions, the context for commit statuses), in `gh`'s
     /// order. Empty unless `signals.checks` is `.failing`.
     public var failingChecks: [String]
+    /// The branch the PR merges into (`baseRefName`). Nil: `gh` didn't say.
+    public var baseBranch: String?
 
-    public init(state: PRState, signals: PRSignals = PRSignals(), failingChecks: [String] = []) {
+    public init(
+        state: PRState, signals: PRSignals = PRSignals(), failingChecks: [String] = [], baseBranch: String? = nil
+    ) {
         self.state = state
         self.signals = signals
         self.failingChecks = failingChecks
+        self.baseBranch = baseBranch
     }
 
-    public init(state: PRState, checks: PRCheckState?, reviewDecision: PRReviewDecision? = nil, failingChecks: [String] = []) {
-        self.init(state: state, signals: PRSignals(checks: checks, reviewDecision: reviewDecision), failingChecks: failingChecks)
+    public init(
+        state: PRState, checks: PRCheckState?, reviewDecision: PRReviewDecision? = nil, conflicting: Bool? = nil,
+        failingChecks: [String] = [], baseBranch: String? = nil
+    ) {
+        self.init(
+            state: state, signals: PRSignals(checks: checks, reviewDecision: reviewDecision, conflicting: conflicting),
+            failingChecks: failingChecks, baseBranch: baseBranch)
     }
 }
 
@@ -79,9 +91,9 @@ public struct GitHubCLIStatusChecker: PRStatusChecker {
         return try Self.parse(output.stdout, url: prUrl)
     }
 
-    /// `gh pr view '<url>' --json state,statusCheckRollup,reviewDecision`.
+    /// `gh pr view '<url>' --json state,statusCheckRollup,reviewDecision,mergeable,baseRefName`.
     public static func commandLine(prUrl: String) -> String {
-        "gh pr view \(ClaudeCommand.shellQuote(prUrl)) --json state,statusCheckRollup,reviewDecision"
+        "gh pr view \(ClaudeCommand.shellQuote(prUrl)) --json state,statusCheckRollup,reviewDecision,mergeable,baseRefName"
     }
 
     /// Reads `gh`'s JSON: all of stdout, or else (a login shell may print other lines first) the last line that parses.
@@ -97,13 +109,16 @@ public struct GitHubCLIStatusChecker: PRStatusChecker {
         throw .unexpectedOutput(url: url, output: stdout)
     }
 
-    /// `gh pr view --json state,statusCheckRollup,reviewDecision`. Checks are counted the way the merge confirmation
-    /// counts them (`GitHubCLIMerger.checks`).
+    /// `gh pr view --json state,statusCheckRollup,reviewDecision,mergeable,baseRefName`. Checks are counted the way
+    /// the merge confirmation counts them (`GitHubCLIMerger.checks`).
     struct Reply: Decodable {
         var state: String
         var statusCheckRollup: [GitHubCLIMerger.RollupCheck]?
         /// `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`, or empty.
         var reviewDecision: String?
+        /// `MERGEABLE`, `CONFLICTING` or `UNKNOWN`.
+        var mergeable: String?
+        var baseRefName: String?
 
         func status(state: PRState) -> PRStatus {
             let rollup = statusCheckRollup ?? []
@@ -113,7 +128,16 @@ public struct GitHubCLIStatusChecker: PRStatusChecker {
                 failing.append(check.qualifiedName)
             }
             let review = reviewDecision.flatMap { PRReviewDecision(rawValue: $0.uppercased()) }
-            return PRStatus(state: state, checks: checks.rollup, reviewDecision: review, failingChecks: failing)
+            let conflicting: Bool? =
+                switch mergeable.flatMap({ PRMergeable(rawValue: $0.uppercased()) }) {
+                case .conflicting: true
+                case .mergeable: false
+                case .unknown, nil: nil
+                }
+            let base = baseRefName.flatMap { $0.isEmpty ? nil : $0 }
+            return PRStatus(
+                state: state, checks: checks.rollup, reviewDecision: review, conflicting: conflicting,
+                failingChecks: failing, baseBranch: base)
         }
     }
 

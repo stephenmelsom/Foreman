@@ -4,12 +4,12 @@ import Testing
 import ForemanStore
 
 @Suite struct GitHubCLIStatusCheckerTests {
-    static let command = "gh pr view 'https://github.com/o/r/pull/1' --json state,statusCheckRollup,reviewDecision"
+    static let command = "gh pr view 'https://github.com/o/r/pull/1' --json state,statusCheckRollup,reviewDecision,mergeable,baseRefName"
 
     @Test func commandLineQuotesTheURL() {
         #expect(GitHubCLIStatusChecker.commandLine(prUrl: "https://github.com/o/r/pull/1") == Self.command)
         #expect(GitHubCLIStatusChecker.commandLine(prUrl: "x'; rm -rf ~")
-                == "gh pr view 'x'\\''; rm -rf ~' --json state,statusCheckRollup,reviewDecision")
+                == "gh pr view 'x'\\''; rm -rf ~' --json state,statusCheckRollup,reviewDecision,mergeable,baseRefName")
     }
 
     @Test func runsGhAndParsesItsOutput() async throws {
@@ -72,6 +72,19 @@ import ForemanStore
         // Pretty-printed (as gh prints to a terminal) parses too.
         let pretty = "{\n  \"reviewDecision\": \"APPROVED\",\n  \"state\": \"OPEN\",\n  \"statusCheckRollup\": []\n}\n"
         #expect(try GitHubCLIStatusChecker.parse(pretty, url: "u") == PRStatus(state: .open, checks: nil, reviewDecision: .approved))
+    }
+
+    /// `CONFLICTING` and `MERGEABLE` say whether the PR conflicts; `UNKNOWN` (GitHub still working it out) says nothing.
+    @Test func mergeabilityAndBaseBranch() throws {
+        func parse(_ mergeable: String) throws -> PRStatus {
+            try GitHubCLIStatusChecker.parse(
+                "{\"state\":\"OPEN\",\"mergeable\":\"\(mergeable)\",\"baseRefName\":\"develop\"}", url: "u")
+        }
+        #expect(try parse("CONFLICTING") == PRStatus(state: .open, checks: nil, conflicting: true, baseBranch: "develop"))
+        #expect(try parse("MERGEABLE").signals.conflicting == false)
+        #expect(try parse("UNKNOWN").signals.conflicting == nil)
+        #expect(try parse("UNKNOWN").baseBranch == "develop")
+        #expect(try GitHubCLIStatusChecker.parse("{\"state\":\"OPEN\",\"baseRefName\":\"\"}", url: "u").baseBranch == nil)
     }
 
     @Test func failures() async throws {
@@ -211,7 +224,9 @@ import ForemanStore
     @Test func aNewPRURLForgetsTheOldPRsSignals() throws {
         let id = try featureInReview()
         try store.updateFeature(
-            id: id, FeatureChange(prState: .open, prSignals: PRSignals(checks: .failing, reviewDecision: .changesRequested)),
+            id: id,
+            FeatureChange(
+                prState: .open, prSignals: PRSignals(checks: .failing, reviewDecision: .changesRequested, conflicting: true)),
             author: "foreman")
         // The same URL again keeps them.
         try store.updateFeature(id: id, FeatureChange(prUrl: url), author: "claude")
@@ -222,6 +237,7 @@ import ForemanStore
         #expect(f.prState == nil)
         #expect(f.prChecks == nil)
         #expect(f.prReviewDecision == nil)
+        #expect(f.prConflicting == nil)
     }
 
     /// Sent back for changes, then merged on GitHub without returning to review: the poll still finds the merge.

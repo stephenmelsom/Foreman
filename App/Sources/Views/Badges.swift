@@ -65,9 +65,9 @@ struct TagBadge: View {
     }
 }
 
-/// The PR's checks rollup and review decision, as of the last PR refresh: capsules with titles, or (`compact`) just
-/// the tinted symbols, for list rows. Shows nothing for a PR without checks or a decision ("review required" is no
-/// decision yet, so it shows nothing either).
+/// The PR's checks rollup, review decision and merge conflicts, as of the last PR refresh: capsules with titles, or
+/// (`compact`) just the tinted symbols, for list rows. Shows nothing for a PR without checks, a decision or conflicts
+/// ("review required" is no decision yet, so it shows nothing either).
 struct PRSignalBadges: View {
     let signals: PRSignals
     var compact = false
@@ -83,6 +83,9 @@ struct PRSignalBadges: View {
                 badge(
                     title: review.title, systemImage: Theme.symbol(for: review),
                     color: Theme.color(for: review))
+            }
+            if signals.conflicting == true {
+                badge(title: "Conflicts", systemImage: "arrow.triangle.branch", color: Theme.conflict)
             }
         }
     }

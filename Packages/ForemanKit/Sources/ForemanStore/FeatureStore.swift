@@ -154,6 +154,14 @@ public final class FeatureStore: Sendable {
                 t.add(column: "usage", .text)
             }
         }
+        migrator.registerMigration("v9-pr-conflicts") { db in
+            try db.alter(table: "features") { t in
+                t.add(column: "pr_conflicting", .boolean)
+            }
+            try db.alter(table: "projects") { t in
+                t.add(column: "resolve_conflicts", .boolean).notNull().defaults(to: true)
+            }
+        }
         return migrator
     }
 
@@ -447,7 +455,7 @@ public struct FeatureChange: Sendable, Equatable {
     public var branch: String?
     public var prUrl: String?
     public var prState: PRState?
-    /// The PR's checks rollup and review decision (both fields are written, nil ones too).
+    /// The PR's checks rollup, review decision and conflict state (all are written, nil ones too).
     public var prSignals: PRSignals?
     /// The feature's model override. A blank string clears it (back to the project's).
     public var model: String?
@@ -508,6 +516,7 @@ public struct FeatureChange: Sendable, Equatable {
             feature.prState = nil
             feature.prChecks = nil
             feature.prReviewDecision = nil
+            feature.prConflicting = nil
         }
         if let prUrl {
             // A different PR: what was learnt about the old one no longer applies.
@@ -515,6 +524,7 @@ public struct FeatureChange: Sendable, Equatable {
                 feature.prState = nil
                 feature.prChecks = nil
                 feature.prReviewDecision = nil
+                feature.prConflicting = nil
             }
             feature.prUrl = prUrl
         }
@@ -522,6 +532,7 @@ public struct FeatureChange: Sendable, Equatable {
         if let prSignals {
             feature.prChecks = prSignals.checks
             feature.prReviewDecision = prSignals.reviewDecision
+            feature.prConflicting = prSignals.conflicting
         }
     }
 }
