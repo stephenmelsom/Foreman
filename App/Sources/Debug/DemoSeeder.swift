@@ -9,7 +9,13 @@
             guard try store.projects().isEmpty else { return }
             let root = (store.path as NSString).deletingLastPathComponent + "/demo-repos"
 
-            let whittle = try store.addProject(Project(name: "Whittle", repoPath: root + "/Whittle")).id!
+            let whittle = try store.addProject(Project(
+                name: "Whittle", repoPath: root + "/Whittle",
+                workflowSteps: [
+                    WorkflowStep(command: "/code-review", args: "high"), WorkflowStep(command: "/simplify"),
+                    WorkflowStep(command: "/verify", stage: .afterFeedback),
+                ], enforceSteps: true)
+            ).id!
             let foreman = try store.addProject(
                 Project(name: "Foreman", repoPath: root + "/Foreman", doneKind: .commit, maxParallel: 2)
             ).id!
@@ -37,6 +43,8 @@
                     costUSD: 1.89, responses: 62, models: ["claude-sonnet-5-5"], duration: 1_740)))
             try store.addNote(featureId: vcarve.id!, author: "claude:3f9a1c2e", kind: .progress,
                 body: "Pocket clearing pass is wired in; writing the golden test next.")
+            try store.addNote(featureId: vcarve.id!, author: "claude:3f9a1c2e", kind: .progress,
+                body: "Step done: /code-review high")
             try store.addNote(featureId: vcarve.id!, author: "claude:3f9a1c2e", kind: .question,
                 body: "Should the clearing tool step over 40% or follow the pocket operation's setting?")
 

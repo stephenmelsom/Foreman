@@ -34,6 +34,10 @@ extension ForemanSession {
         if let pr = f.prUrl, !pr.isEmpty { lines.append("- PR: \(pr)") }
         lines += ["", "## \(detail.contract.markdown)"]
 
+        if let steps = Workflow.markdown(detail.workflow, enforced: detail.contract.enforceSteps) {
+            lines += ["", "## \(steps)"]
+        }
+
         let recent = detail.notes.suffix(Self.contextNoteCount)
         if !recent.isEmpty {
             lines += ["", "## Last \(recent.count == 1 ? "note" : "\(recent.count) notes")"]

@@ -160,6 +160,12 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     /// When a feature in review sees its PR newly conflict with its base branch, send it back to In Progress and have
     /// its session rebase and resolve the conflicts.
     public var resolveConflicts: Bool
+    /// Skills and slash commands sessions are told to run, in order within each stage.
+    public var workflowSteps: [WorkflowStep]
+    /// Refuse `review` until every *before review* step is logged.
+    public var enforceSteps: Bool
+    /// Start sessions with `claude --disable-slash-commands`: no skills or commands, and so no workflow steps.
+    public var disableSlashCommands: Bool
     public var createdAt: Date
 
     public static let defaultDoneChecklist = """
@@ -189,6 +195,9 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         mergeDeletesBranch: Bool = false,
         sendBackOnFailure: Bool = false,
         resolveConflicts: Bool = true,
+        workflowSteps: [WorkflowStep] = [],
+        enforceSteps: Bool = false,
+        disableSlashCommands: Bool = false,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -210,6 +219,9 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         self.mergeDeletesBranch = mergeDeletesBranch
         self.sendBackOnFailure = sendBackOnFailure
         self.resolveConflicts = resolveConflicts
+        self.workflowSteps = workflowSteps
+        self.enforceSteps = enforceSteps
+        self.disableSlashCommands = disableSlashCommands
         self.createdAt = createdAt
     }
 
@@ -229,6 +241,9 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         case mergeDeletesBranch = "merge_deletes_branch"
         case sendBackOnFailure = "send_back_on_failure"
         case resolveConflicts = "resolve_conflicts"
+        case workflowSteps = "workflow_steps"
+        case enforceSteps = "enforce_steps"
+        case disableSlashCommands = "disable_slash_commands"
         case createdAt = "created_at"
     }
 }
@@ -259,6 +274,8 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
     public var effort: ClaudeEffort?
     /// The subagent policy for this feature's sessions, overriding the project's (and a bulk Execute's). Nil: none.
     public var subagents: SubagentPolicy?
+    /// Workflow steps this feature adds to, or skips from, the project's. Nil: none.
+    public var stepOverrides: StepOverrides?
     /// `user` or `claude` (or `claude:<session>`).
     public var createdBy: String
     public var createdAt: Date
@@ -281,6 +298,7 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         model: String? = nil,
         effort: ClaudeEffort? = nil,
         subagents: SubagentPolicy? = nil,
+        stepOverrides: StepOverrides? = nil,
         createdBy: String = "user",
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -301,6 +319,7 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         self.model = model
         self.effort = effort
         self.subagents = subagents
+        self.stepOverrides = stepOverrides
         self.createdBy = createdBy
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -336,6 +355,7 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         case id
         case projectId = "project_id"
         case title, body, acceptance, status, priority, branch, model, effort, subagents
+        case stepOverrides = "step_overrides"
         case prUrl = "pr_url"
         case prState = "pr_state"
         case prChecks = "pr_checks"
@@ -462,6 +482,8 @@ public struct FeatureDetail: Codable, Sendable, Hashable {
     public var notes: [Note]
     public var runs: [Run]
     public var contract: DoneContract
+    /// The workflow steps that apply, with whether each is logged.
+    public var workflow: [WorkflowStepStatus]
 
     public init(feature: Feature, project: Project, notes: [Note], runs: [Run]) {
         self.feature = feature
@@ -469,6 +491,7 @@ public struct FeatureDetail: Codable, Sendable, Hashable {
         self.notes = notes
         self.runs = runs
         self.contract = DoneContract(project: project, feature: feature)
+        self.workflow = Workflow.status(of: contract.steps, notes: notes)
     }
 }
 

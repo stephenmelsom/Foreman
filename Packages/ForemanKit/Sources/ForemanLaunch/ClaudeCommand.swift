@@ -29,7 +29,7 @@ public enum ClaudeCommand {
     }
 
     /// `env FOREMAN_…=… claude <extra> [--model <model>] [--effort <effort>] [<agent options>]
-    /// --dangerously-skip-permissions [--worktree <name>] -n '<name>' --session-id <uuid> '<prompt>'` in
+    /// [--disable-slash-commands] --dangerously-skip-permissions [--worktree <name>] -n '<name>' --session-id <uuid> '<prompt>'` in
     /// `project.repoPath`.
     ///
     /// The variables go on the command (through `env`), not on the terminal, so they end with the claude process.
@@ -124,7 +124,8 @@ public enum ClaudeCommand {
     static func optionWords(_ project: Project, settings: SessionSettings, discoveredAgents: [String] = []) -> [String] {
         var extra = sanitize(project.extraClaudeArgs)
         let agents = agentWords(project, policy: settings.subagents, discoveredAgents: discoveredAgents, extra: &extra)
-        return extraWords(extra, settings: settings) + settingWords(settings) + agents
+        let bare = project.disableSlashCommands ? ["--disable-slash-commands"] : []
+        return extraWords(extra, settings: settings) + settingWords(settings) + agents + bare
     }
 
     /// The extra args (`extra`: the project's, as typed, shell syntax with its quoting, sanitized); none if blank.
@@ -216,10 +217,20 @@ public enum ClaudeCommand {
             "Implement Foreman feature #\(id) \"\(lineTitle(feature.title))\" in this repo.",
             "Start by calling the foreman MCP tool get_feature for the full spec, notes and definition of done.",
             "Log milestones with add_note.",
+            stepsInstruction(Workflow.steps(project: project, feature: feature), stages: [.beforeStart, .beforeReview]),
             "Ask blocking questions as question notes (add_note with kind question).",
             "File unrelated work with create_feature.",
             "Finish by meeting the definition of done: \(doneInstruction(project.doneKind))",
-        ].joined(separator: " "))
+        ].filter { !$0.isEmpty }.joined(separator: " "))
+    }
+
+    /// One sentence per stage in `stages` listing its steps, then how to log them; empty without any.
+    static func stepsInstruction(_ steps: [WorkflowStep], stages: [WorkflowStage]) -> String {
+        let sentences = stages.compactMap { stage -> String? in
+            let labels = steps.filter { $0.stage == stage }.map(\.label)
+            return labels.isEmpty ? nil : "Workflow steps \(stage.title.lowercased()): \(labels.joined(separator: ", "))."
+        }
+        return sentences.isEmpty ? "" : (sentences + [Workflow.instructions]).joined(separator: " ")
     }
 
     /// What a session is told when the user sends its feature back from review: the note (on one line, if any), and
@@ -230,8 +241,9 @@ public enum ClaudeCommand {
         return sanitize([
             "Foreman feature #\(feature.id ?? 0) was sent back from review for changes"
                 + (note.isEmpty ? " (no note: get_feature and the PR's checks and comments say what)." : ": \(note)"),
+            stepsInstruction(Workflow.steps(project: project, feature: feature), stages: [.afterFeedback]),
             "Make the changes and log them with add_note, then finish again: \(doneInstruction(project.doneKind))",
-        ].joined(separator: " "))
+        ].filter { !$0.isEmpty }.joined(separator: " "))
     }
 
     /// `text` sanitized, with every run of whitespace (newlines included) made one space, trimmed.
