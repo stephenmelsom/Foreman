@@ -64,3 +64,48 @@ struct TagBadge: View {
         return TagBadge(title: pending.title, systemImage: symbol, color: Theme.merge).help(help)
     }
 }
+
+/// The PR's checks rollup and review decision, as of the last PR refresh: capsules with titles, or (`compact`) just
+/// the tinted symbols, for list rows. Shows nothing for a PR without checks or a decision ("review required" is no
+/// decision yet, so it shows nothing either).
+struct PRSignalBadges: View {
+    let signals: PRSignals
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: compact ? 4 : 6) {
+            if let checks = signals.checks {
+                badge(
+                    title: Self.title(for: checks), systemImage: Theme.symbol(for: checks),
+                    color: Theme.color(for: checks))
+            }
+            if let review = signals.reviewDecision, review != .reviewRequired {
+                badge(
+                    title: review.title, systemImage: Theme.symbol(for: review),
+                    color: Theme.color(for: review))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func badge(title: String, systemImage: String, color: Color) -> some View {
+        if compact {
+            Image(systemName: systemImage)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(color)
+                .help(title)
+                .accessibilityLabel(title)
+        } else {
+            TagBadge(title: title, systemImage: systemImage, color: color)
+                .accessibilityLabel(title)
+        }
+    }
+
+    static func title(for checks: PRCheckState) -> String {
+        switch checks {
+        case .pending: "Checks running"
+        case .passing: "Checks passing"
+        case .failing: "Checks failing"
+        }
+    }
+}

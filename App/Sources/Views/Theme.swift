@@ -33,6 +33,38 @@ enum Theme {
         }
     }
 
+    static func color(for checks: PRCheckState) -> Color {
+        switch checks {
+        case .pending: .orange
+        case .passing: .green
+        case .failing: .red
+        }
+    }
+
+    static func symbol(for checks: PRCheckState) -> String {
+        switch checks {
+        case .pending: "clock"
+        case .passing: "checkmark.circle"
+        case .failing: "xmark.circle"
+        }
+    }
+
+    static func color(for review: PRReviewDecision) -> Color {
+        switch review {
+        case .approved: .green
+        case .changesRequested: .red
+        case .reviewRequired: .secondary
+        }
+    }
+
+    static func symbol(for review: PRReviewDecision) -> String {
+        switch review {
+        case .approved: "checkmark.seal"
+        case .changesRequested: "exclamationmark.bubble"
+        case .reviewRequired: "person.crop.circle.badge.questionmark"
+        }
+    }
+
     /// A running session.
     static let live = Color.green
     /// Waiting in the Execute queue.

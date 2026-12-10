@@ -60,7 +60,9 @@ If the call fails with "This project's definition of done is an open pull reques
 Open it and send `pr_url` in the same call as the status. Don't work around the check.
 
 If you're resumed because the PR got changes requested, fix them, push, and log a `progress` note. Set the
-status back to `review` if it was moved off it.
+status back to `review` if it was moved off it. Foreman watches PRs in review: a `foreman` note such as
+"CI checks failing: CI / test" or "a reviewer requested changes" names what went wrong (`gh pr checks` and
+`gh pr view --comments` show the details), and `get_feature` reports `pr_checks` and `pr_review_decision`.
 
 ## Logging progress
 

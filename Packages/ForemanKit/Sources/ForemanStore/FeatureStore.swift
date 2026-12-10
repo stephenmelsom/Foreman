@@ -129,6 +129,15 @@ public final class FeatureStore: Sendable {
                 t.add(column: "merge_deletes_branch", .boolean).notNull().defaults(to: false)
             }
         }
+        migrator.registerMigration("v6-pr-checks-review") { db in
+            try db.alter(table: "features") { t in
+                t.add(column: "pr_checks", .text)
+                t.add(column: "pr_review_decision", .text)
+            }
+            try db.alter(table: "projects") { t in
+                t.add(column: "send_back_on_failure", .boolean).notNull().defaults(to: false)
+            }
+        }
         return migrator
     }
 
@@ -384,6 +393,8 @@ public struct FeatureChange: Sendable, Equatable {
     public var branch: String?
     public var prUrl: String?
     public var prState: PRState?
+    /// The PR's checks rollup and review decision (both fields are written, nil ones too).
+    public var prSignals: PRSignals?
     /// The feature's model override. A blank string clears it (back to the project's).
     public var model: String?
     /// The feature's effort override.
@@ -398,7 +409,7 @@ public struct FeatureChange: Sendable, Equatable {
     public init(
         title: String? = nil, body: String? = nil, acceptance: String? = nil, status: FeatureStatus? = nil,
         priority: Int? = nil, branch: String? = nil, prUrl: String? = nil, prState: PRState? = nil,
-        model: String? = nil, effort: ClaudeEffort? = nil, clearBranch: Bool = false, clearPR: Bool = false,
+        prSignals: PRSignals? = nil, model: String? = nil, effort: ClaudeEffort? = nil, clearBranch: Bool = false, clearPR: Bool = false,
         clearEffort: Bool = false, statusNote: String? = nil
     ) {
         self.model = model
@@ -412,6 +423,7 @@ public struct FeatureChange: Sendable, Equatable {
         self.branch = branch
         self.prUrl = prUrl
         self.prState = prState
+        self.prSignals = prSignals
         self.clearBranch = clearBranch
         self.clearPR = clearPR
         self.statusNote = statusNote
@@ -431,9 +443,23 @@ public struct FeatureChange: Sendable, Equatable {
         if clearPR {
             feature.prUrl = nil
             feature.prState = nil
+            feature.prChecks = nil
+            feature.prReviewDecision = nil
         }
-        if let prUrl { feature.prUrl = prUrl }
+        if let prUrl {
+            // A different PR: what was learnt about the old one no longer applies.
+            if prUrl != feature.prUrl {
+                feature.prState = nil
+                feature.prChecks = nil
+                feature.prReviewDecision = nil
+            }
+            feature.prUrl = prUrl
+        }
         if let prState { feature.prState = prState }
+        if let prSignals {
+            feature.prChecks = prSignals.checks
+            feature.prReviewDecision = prSignals.reviewDecision
+        }
     }
 }
 

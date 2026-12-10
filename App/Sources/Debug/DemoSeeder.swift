@@ -48,7 +48,8 @@
                 projectId: whittle, title: "DXF spline import", status: .ready)
             try store.updateFeature(
                 id: dxf.id!, FeatureChange(status: .review, branch: "feat-\(dxf.id!)-dxf-spline-import",
-                    prUrl: "https://github.com/example/whittle/pull/61", prState: .open),
+                    prUrl: "https://github.com/example/whittle/pull/61", prState: .open,
+                    prSignals: PRSignals(checks: .failing, reviewDecision: .changesRequested)),
                 author: "claude:a1b2c3d4")
 
             try store.createFeature(projectId: whittle, title: "Arc fitting in the post", status: .idea)

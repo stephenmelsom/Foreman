@@ -44,10 +44,10 @@
         }
     }
 
-    /// Reports every PR as open.
+    /// Reports every PR as open, with passing checks and no review decision.
     struct FakePRStatusChecker: PRStatusChecker {
-        var state: PRState = .open
-        func state(of prUrl: String) async throws -> PRState { state }
+        var status = PRStatus(state: .open, checks: .passing)
+        func status(of prUrl: String) async throws -> PRStatus { status }
     }
 
     /// A GitHub in memory, for `-ForemanFakes` and the app tests: every PR starts open, clean and approved with passing
@@ -84,8 +84,11 @@
             state.withLock { $0.statuses[prUrl] ?? Self.initial(prUrl) }
         }
 
-        func state(of prUrl: String) async throws -> PRState {
-            state.withLock { $0.statuses[prUrl]?.state ?? .open }
+        func status(of prUrl: String) async throws -> PRStatus {
+            let pr = state.withLock { $0.statuses[prUrl] ?? Self.initial(prUrl) }
+            return PRStatus(
+                state: pr.state, checks: pr.checks.rollup, reviewDecision: pr.reviewDecision,
+                failingChecks: pr.checks.failing)
         }
 
         func repoMergeSettings(_ repo: RepoReference) async throws -> RepoMergeSettings {
