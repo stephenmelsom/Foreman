@@ -265,22 +265,30 @@ final class ScriptLog: @unchecked Sendable {
 
     /// The main actor keeps running while a script does.
     ///
-    /// Counts main-actor turns until the script finishes, not within a fixed time: other `@MainActor` tests running
-    /// in parallel share the main actor, so a wall-clock tick count is flaky. A runner that blocked the main actor
-    /// would finish before the first turn.
+    /// No timing: the script (run by `sh`) waits for a file that only the main actor writes, after it has seen the
+    /// script start. A runner that blocked the main actor could never get it written, and would time out. Load, or
+    /// other `@MainActor` tests running in parallel, only make this slower.
     @MainActor @Test func doesNotBlockTheMainActor() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("osa-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let started = dir.appendingPathComponent("started")
+        let proceed = dir.appendingPathComponent("proceed")
+
+        let runner = OSAScriptRunner(executable: URL(fileURLWithPath: "/bin/sh"), timeout: .seconds(30))
         var finished = false
         let script = Task {
-            let result = try await OSAScriptRunner().run("delay 0.5\nreturn \"done\"")
-            finished = true
-            return result
+            defer { finished = true }
+            return try await runner.run("""
+                : > '\(started.path)'
+                while [ ! -e '\(proceed.path)' ]; do sleep 0.01; done
+                echo done
+                """)
         }
-        var ticks = 0
-        while !finished, ticks < 1000 {
+        while !finished, !FileManager.default.fileExists(atPath: started.path) {
             try await Task.sleep(for: .milliseconds(10))
-            ticks += 1
         }
-        #expect(ticks > 1)
+        try Data().write(to: proceed)
         #expect(try await script.value == "done")
     }
 }
