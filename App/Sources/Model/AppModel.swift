@@ -468,11 +468,20 @@ final class AppModel {
         reload()
     }
 
-    /// Review → in progress, with a "changes requested" note.
+    /// Review → in progress, with a "changes requested" note, then tells the feature's session
+    /// (`ExecutionCoordinator.deliverSendBack`): typed into a live tmux session, or its ended session resumed on it.
+    /// A live Ghostty tab can't be told, which an alert says.
     func sendBack(featureId: Int64, note: String) {
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = trimmed.isEmpty ? "changes requested" : "changes requested: \(trimmed)"
         setStatus(featureId: featureId, to: .inProgress, statusNote: text)
+        guard simulatedLiveIds == nil, feature(id: featureId)?.status == .inProgress else { return }
+        run { [weak self] coordinator in
+            if try await coordinator.deliverSendBack(featureId: featureId, note: trimmed) == .ghosttyTab {
+                self?.errorMessage = "Sent back. Its session runs in a Ghostty tab, which Foreman can't type into: "
+                    + "tell it there what to change."
+            }
+        }
     }
 
     /// A stalled feature goes back to Ready, so it can be executed afresh later.

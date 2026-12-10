@@ -2,6 +2,18 @@ import Foundation
 import ForemanStore
 import Observation
 
+/// What `ExecutionCoordinator.deliverSendBack` did to tell a session it was sent back.
+public enum SendBackDelivery: Sendable, Equatable {
+    /// Typed into the feature's live tmux session.
+    case typed
+    /// The session had ended: resumed, starting on the send-back prompt.
+    case resumed
+    /// Not told: the session runs in a Ghostty tab, which Foreman can't type into.
+    case ghosttyTab
+    /// Not told: the feature never ran, or a session is starting or queued (it reads the note with `get_feature`).
+    case noSession
+}
+
 /// Why a coordinator action couldn't run.
 public enum CoordinatorError: Error, Sendable, Equatable, LocalizedError {
     /// The feature has never been executed, so there's nothing to resume.
@@ -343,7 +355,8 @@ public final class ExecutionCoordinator {
 
     /// Reopens the feature's latest session (`claude --resume`) in a new tab, recorded as a new run with the same
     /// session id and model. Throws `CoordinatorError.alreadyRunning` if the feature is live or starting.
-    public func resume(featureId: Int64) async throws {
+    /// With a `prompt`, the resumed session starts on it.
+    public func resume(featureId: Int64, prompt: String? = nil) async throws {
         guard let detail = try store.detail(featureId: featureId) else { throw StoreError.noSuchFeature(featureId) }
         guard let last = detail.runs.last else { throw CoordinatorError.noRun(featureId: featureId) }
         if starting.contains(featureId) || isLive(featureId: featureId) {
@@ -353,13 +366,35 @@ public final class ExecutionCoordinator {
         defer { starting.remove(featureId) }
         let spec = ClaudeCommand.resume(
             run: last, feature: detail.feature, project: detail.project, databasePath: store.path,
-            discoveredAgents: discoverAgents(detail.project.repoPath))
+            discoveredAgents: discoverAgents(detail.project.repoPath), prompt: prompt)
         let run = try store.addRun(
             Run(featureId: featureId, sessionId: last.sessionId, worktreeName: last.worktreeName,
                 workingDirectory: spec.workingDirectory, model: spec.settings.model, effort: spec.settings.effort,
                 subagents: spec.settings.subagents))
         latestRuns[featureId] = run
         try await launch([spec], newWindow: false, runs: [featureId: run], action: "Resume")
+    }
+
+    /// Tells the feature's session it was sent back from review with `note` (`ClaudeCommand.sendBackPrompt`), so it
+    /// gets on with the changes. Call it after the status change, which records the note.
+    ///
+    /// Liveness is checked afresh first. A live tmux session has the prompt typed in; an ended one is resumed on it.
+    /// A live Ghostty tab can't be typed into, and a feature that never ran (or is starting or queued) has no session
+    /// to tell: those are only reported, and the note waits in `get_feature`.
+    public func deliverSendBack(featureId: Int64, note: String) async throws -> SendBackDelivery {
+        guard let detail = try store.detail(featureId: featureId) else { throw StoreError.noSuchFeature(featureId) }
+        let prompt = ClaudeCommand.sendBackPrompt(feature: detail.feature, project: detail.project, note: note)
+        await refreshLiveness()
+        if isLive(featureId: featureId) {
+            guard supportsSessionIO(featureId: featureId) else { return .ghosttyTab }
+            try await send(text: prompt, featureId: featureId)
+            return .typed
+        }
+        guard !detail.runs.isEmpty, !starting.contains(featureId), !queue.contains(featureId) else {
+            return .noSession
+        }
+        try await resume(featureId: featureId, prompt: prompt)
+        return .resumed
     }
 
     /// Focuses the feature's live terminal.

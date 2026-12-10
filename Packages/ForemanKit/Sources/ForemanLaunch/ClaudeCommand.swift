@@ -83,15 +83,19 @@ public enum ClaudeCommand {
     /// The model, effort and subagent policy are the ones the run recorded, whatever the settings say now, so a
     /// resumed session doesn't switch. A run without them gets no flags, as before. The custom agents and main agent
     /// are the project's current ones, like the extra args.
+    ///
+    /// With a `prompt` (on one line, sanitized), the resumed session starts on it at once: `--resume <uuid> '<prompt>'`.
     public static func resume(
-        run: Run, feature: Feature, project: Project, databasePath: String, discoveredAgents: [String] = []
+        run: Run, feature: Feature, project: Project, databasePath: String, discoveredAgents: [String] = [],
+        prompt: String? = nil
     ) -> LaunchSpec {
         let id = feature.id ?? run.featureId
         let environment = environment(featureId: id, sessionId: run.sessionId, databasePath: databasePath)
         let settings = launchable(run.sessionSettings)
-        let words = envWords(environment) + ["claude"]
+        var words = envWords(environment) + ["claude"]
             + optionWords(project, settings: settings, discoveredAgents: discoveredAgents)
             + ["--dangerously-skip-permissions", "--resume", shellArgument(sanitize(run.sessionId))]
+        if let prompt = prompt.map(oneLine), !prompt.isEmpty { words.append(shellQuote(prompt)) }
         return LaunchSpec(
             featureId: id,
             tabTitle: tabTitle(feature),
@@ -218,6 +222,23 @@ public enum ClaudeCommand {
         ].joined(separator: " "))
     }
 
+    /// What a session is told when the user sends its feature back from review: the note (on one line, if any), and
+    /// to make the changes and finish again. The same text is typed into a live session or starts a resumed one.
+    public static func sendBackPrompt(feature: Feature, project: Project, note: String) -> String {
+        var note = oneLine(note)
+        if let last = note.last, !".!?".contains(last) { note += "." }
+        return sanitize([
+            "Foreman feature #\(feature.id ?? 0) was sent back from review for changes"
+                + (note.isEmpty ? " (no note: get_feature and the PR's checks and comments say what)." : ": \(note)"),
+            "Make the changes and log them with add_note, then finish again: \(doneInstruction(project.doneKind))",
+        ].joined(separator: " "))
+    }
+
+    /// `text` sanitized, with every run of whitespace (newlines included) made one space, trimmed.
+    static func oneLine(_ text: String) -> String {
+        sanitize(text).split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+    }
+
     /// The one-line "how to finish" for a project's `DoneKind`.
     public static func doneInstruction(_ kind: DoneKind) -> String {
         switch kind {
@@ -277,8 +298,7 @@ public enum ClaudeCommand {
     /// The title on one line (sanitized; runs of whitespace, newlines included, become one space), at most
     /// `titleLimit` long.
     static func lineTitle(_ title: String) -> String {
-        let words = sanitize(title).split(whereSeparator: { $0.isWhitespace || $0.isNewline })
-        let line = words.joined(separator: " ")
+        let line = oneLine(title)
         guard line.count > titleLimit else { return line }
         return String(line.prefix(titleLimit - 1)).trimmingCharacters(in: .whitespaces) + "…"
     }

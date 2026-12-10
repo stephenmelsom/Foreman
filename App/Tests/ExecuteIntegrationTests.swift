@@ -123,4 +123,37 @@ import Testing
         #expect(!model.isStalled(try feature()))
         #expect(model.canExecute(f))
     }
+
+    /// Send Back tells the session: an ended one is resumed on the note; a live Ghostty tab can't be typed into, so
+    /// an alert says to tell it there.
+    @Test func sendBackResumesAnEndedSessionAndReportsALiveGhosttyTab() async throws {
+        let (temp, launcher) = try makeModel()
+        let model = temp.model
+        let p = try temp.addProject("repo", doneKind: .manual)
+        let f = try temp.store.createFeature(projectId: p, title: "Dark mode", status: .ready).key
+        model.reload()
+        model.requestExecute(featureIds: [f])
+        try await eventually { launcher.openedSpecs.count == 1 }
+        try await eventually { (try? temp.store.runs(featureId: f).first?.ghosttyTerminalId) != nil }
+        await model.coordinator.refreshLiveness()
+
+        // Live in a Ghostty tab.
+        model.setStatus(featureId: f, to: .review)
+        model.sendBack(featureId: f, note: "use the system accent")
+        try await eventually { model.errorMessage != nil }
+        #expect(model.errorMessage?.contains("Ghostty tab") == true)
+        #expect(launcher.openedSpecs.count == 1)
+        model.errorMessage = nil
+
+        // Ended: resumed on the note.
+        launcher.close(terminalId: try #require(try temp.store.runs(featureId: f).first?.ghosttyTerminalId))
+        model.setStatus(featureId: f, to: .review)
+        model.sendBack(featureId: f, note: "use the system accent")
+        try await eventually { launcher.openedSpecs.count == 2 }
+        let spec = try #require(launcher.openedSpecs.last)
+        #expect(spec.commandLine.contains("--resume"))
+        #expect(spec.commandLine.contains("sent back from review for changes: use the system accent."))
+        #expect(model.feature(id: f)?.status == .inProgress)
+        #expect(model.errorMessage == nil)
+    }
 }
