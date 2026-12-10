@@ -2,7 +2,10 @@ import Foundation
 import ForemanStore
 import Testing
 
-@Suite struct WorkflowStepTests {
+@Suite final class WorkflowStepTests {
+    private var dirs: [URL] = []
+    deinit { dirs.forEach { try? FileManager.default.removeItem(at: $0) } }
+
     private let review = WorkflowStep(command: "/code-review", args: "high")
     private let simplify = WorkflowStep(command: "/simplify")
     private let plan = WorkflowStep(command: "/plan", stage: .beforeStart)
@@ -12,6 +15,7 @@ import Testing
         _ steps: [WorkflowStep], enforce: Bool, kind: DoneKind = .manual, bare: Bool = false
     ) throws -> (FeatureStore, Project, Feature) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("foreman-steps-\(UUID().uuidString)")
+        dirs.append(dir)
         let store = try FeatureStore(path: dir.appendingPathComponent("foreman.db").path)
         let project = try store.addProject(Project(
             name: "P", repoPath: dir.path, doneKind: kind, workflowSteps: steps, enforceSteps: enforce,
