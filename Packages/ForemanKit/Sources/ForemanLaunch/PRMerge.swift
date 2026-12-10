@@ -247,10 +247,13 @@ public struct MergeFailure: Error, Sendable, Hashable, LocalizedError {
         }
     }
 
+    /// What to tell a session whose PR conflicts with `base`.
+    public static func conflictsNote(base: String) -> String { "Rebase onto \(base) and resolve conflicts" }
+
     /// A Send Back note for this failure, for the user to edit. Empty when there is nothing to suggest.
     public func sendBackNote(base: String) -> String {
         switch reason {
-        case .conflicts: "Rebase onto \(base) and resolve conflicts"
+        case .conflicts: Self.conflictsNote(base: base)
         case .checksFailing: "Fix the failing checks"
         case .reviewRequired: "Address the review comments"
         case .headMoved, .notPermitted, .other: ""

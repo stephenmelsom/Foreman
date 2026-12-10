@@ -55,6 +55,14 @@
                     prSignals: PRSignals(checks: .failing, reviewDecision: .changesRequested)),
                 author: "claude:a1b2c3d4")
 
+            let nesting = try store.createFeature(
+                projectId: whittle, title: "Nest parts on the sheet", status: .ready)
+            try store.updateFeature(
+                id: nesting.id!, FeatureChange(status: .review, branch: "feat-\(nesting.id!)-nest-parts-on-the-sheet",
+                    prUrl: "https://github.com/example/whittle/pull/63", prState: .open,
+                    prSignals: PRSignals(checks: .passing, conflicting: true)),
+                author: "claude:5e6f7a8b")
+
             try store.createFeature(projectId: whittle, title: "Arc fitting in the post", status: .idea)
             try store.createFeature(projectId: whittle, title: "Tool library import from Vectric", status: .idea, priority: 1)
 

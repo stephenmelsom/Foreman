@@ -51,6 +51,11 @@ struct ProjectSettingsSheet: View {
                         .help(
                             "A feature in review moves back to In Progress, with the failing checks as the reason. "
                                 + "Off: Foreman only adds a note.")
+                    Toggle("Resolve merge conflicts automatically", isOn: $project.resolveConflicts)
+                        .help(
+                            "When a feature in review's PR starts conflicting with its base branch, it moves back to "
+                                + "In Progress and its session is told to rebase and resolve the conflicts (within the "
+                                + "parallel cap). Off: Foreman only adds a note.")
                     let global = model.settingLayers(feature: nil, projectId: nil)
                     LabeledContent("Model") {
                         ModelField(

@@ -101,10 +101,13 @@ public enum PRReviewDecision: String, Sendable, Hashable, Codable {
 public struct PRSignals: Sendable, Hashable {
     public var checks: PRCheckState?
     public var reviewDecision: PRReviewDecision?
+    /// Whether the PR conflicts with its base branch. Nil: not known (GitHub hasn't worked it out, or not checked).
+    public var conflicting: Bool?
 
-    public init(checks: PRCheckState? = nil, reviewDecision: PRReviewDecision? = nil) {
+    public init(checks: PRCheckState? = nil, reviewDecision: PRReviewDecision? = nil, conflicting: Bool? = nil) {
         self.checks = checks
         self.reviewDecision = reviewDecision
+        self.conflicting = conflicting
     }
 }
 
@@ -154,6 +157,9 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
     /// When a feature in review sees its PR's checks turn failing or changes requested, send it back to In Progress
     /// with that as the reason (instead of only noting it).
     public var sendBackOnFailure: Bool
+    /// When a feature in review sees its PR newly conflict with its base branch, send it back to In Progress and have
+    /// its session rebase and resolve the conflicts.
+    public var resolveConflicts: Bool
     public var createdAt: Date
 
     public static let defaultDoneChecklist = """
@@ -182,6 +188,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         mergeMethod: MergeMethod? = nil,
         mergeDeletesBranch: Bool = false,
         sendBackOnFailure: Bool = false,
+        resolveConflicts: Bool = true,
         createdAt: Date = Date()
     ) {
         self.id = id
@@ -202,6 +209,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         self.mergeMethod = mergeMethod
         self.mergeDeletesBranch = mergeDeletesBranch
         self.sendBackOnFailure = sendBackOnFailure
+        self.resolveConflicts = resolveConflicts
         self.createdAt = createdAt
     }
 
@@ -220,6 +228,7 @@ public struct Project: Codable, Sendable, Hashable, Identifiable {
         case mergeMethod = "merge_method"
         case mergeDeletesBranch = "merge_deletes_branch"
         case sendBackOnFailure = "send_back_on_failure"
+        case resolveConflicts = "resolve_conflicts"
         case createdAt = "created_at"
     }
 }
@@ -242,6 +251,8 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
     public var prChecks: PRCheckState?
     /// The PR's review decision, as of the last PR refresh. Nil: none (or not checked yet).
     public var prReviewDecision: PRReviewDecision?
+    /// Whether the PR conflicts with its base branch, as of the last PR refresh that could tell. Nil: not known.
+    public var prConflicting: Bool?
     /// The `--model` for this feature's sessions, overriding the project's (and a bulk Execute's). Nil: no override.
     public var model: String?
     /// The `--effort` for this feature's sessions, overriding the project's (and a bulk Execute's). Nil: no override.
@@ -266,6 +277,7 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         prState: PRState? = nil,
         prChecks: PRCheckState? = nil,
         prReviewDecision: PRReviewDecision? = nil,
+        prConflicting: Bool? = nil,
         model: String? = nil,
         effort: ClaudeEffort? = nil,
         subagents: SubagentPolicy? = nil,
@@ -285,6 +297,7 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         self.prState = prState
         self.prChecks = prChecks
         self.prReviewDecision = prReviewDecision
+        self.prConflicting = prConflicting
         self.model = model
         self.effort = effort
         self.subagents = subagents
@@ -311,8 +324,10 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         return out.isEmpty ? "feature" : out
     }
 
-    /// The PR's checks rollup and review decision.
-    public var prSignals: PRSignals { PRSignals(checks: prChecks, reviewDecision: prReviewDecision) }
+    /// The PR's checks rollup, review decision and conflict state.
+    public var prSignals: PRSignals {
+        PRSignals(checks: prChecks, reviewDecision: prReviewDecision, conflicting: prConflicting)
+    }
 
     /// The worktree / branch name Execute uses: `feat-<id>-<slug>`.
     public var worktreeName: String { "feat-\(id ?? 0)-\(slug)" }
@@ -325,6 +340,7 @@ public struct Feature: Codable, Sendable, Hashable, Identifiable {
         case prState = "pr_state"
         case prChecks = "pr_checks"
         case prReviewDecision = "pr_review_decision"
+        case prConflicting = "pr_conflicting"
         case createdBy = "created_by"
         case createdAt = "created_at"
         case updatedAt = "updated_at"

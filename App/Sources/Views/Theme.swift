@@ -88,6 +88,8 @@ enum Theme {
     static let questionBorder = Color.yellow.opacity(0.7)
     /// The coordinator's error banner.
     static let warning = Color.orange
+    /// A PR that conflicts with its base branch.
+    static let conflict = Color.red
     static let warningBackground = Color.orange.opacity(0.12)
     /// Soft fill behind the definition of done.
     static let contractBackground = Color(nsColor: .quaternarySystemFill)

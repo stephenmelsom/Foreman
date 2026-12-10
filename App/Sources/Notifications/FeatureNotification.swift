@@ -12,6 +12,7 @@ enum NotificationKind: String, CaseIterable, Identifiable, Sendable {
     case queuedStarted = "queued_started"
     case launchFailed = "launch_failed"
     case sessionEnded = "session_ended"
+    case mergeConflict = "merge_conflict"
 
     var id: String { rawValue }
 
@@ -24,6 +25,7 @@ enum NotificationKind: String, CaseIterable, Identifiable, Sendable {
         case .queuedStarted: "A queued feature started"
         case .launchFailed: "A queued feature failed to start"
         case .sessionEnded: "A session ended before review"
+        case .mergeConflict: "A pull request has merge conflicts"
         }
     }
 
@@ -36,6 +38,7 @@ enum NotificationKind: String, CaseIterable, Identifiable, Sendable {
         case .queuedStarted: "Queued Feature Started"
         case .launchFailed: "Couldn't Start Feature"
         case .sessionEnded: "Session Ended"
+        case .mergeConflict: "Resolving Merge Conflicts"
         }
     }
 

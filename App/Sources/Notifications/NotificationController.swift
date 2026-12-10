@@ -113,6 +113,9 @@ final class NotificationController {
             guard !(feature.status == .review || feature.status.isClosed) else { return }
             post(.sessionEnded, feature, projectNames,
                 body: "\(Self.label(feature)) is still \(feature.status.title.lowercased()).")
+        case .conflictSentBack:
+            post(.mergeConflict, feature, projectNames,
+                body: "\(Self.label(feature)) conflicts with its base branch: sent back to resolve them.")
         }
     }
 

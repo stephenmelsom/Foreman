@@ -2,7 +2,7 @@ import Foundation
 import ForemanStore
 import Observation
 
-/// What `ExecutionCoordinator.deliverSendBack` did to tell a session it was sent back.
+/// What `ExecutionCoordinator.deliverSendBack` (or `deliverAutomaticSendBack`) did to tell a session it was sent back.
 public enum SendBackDelivery: Sendable, Equatable {
     /// Typed into the feature's live tmux session.
     case typed
@@ -12,6 +12,8 @@ public enum SendBackDelivery: Sendable, Equatable {
     case ghosttyTab
     /// Not told: the feature never ran, or a session is starting or queued (it reads the note with `get_feature`).
     case noSession
+    /// Automatic send-backs only: the project had no free slot, so the resume waits in the queue.
+    case queued
 }
 
 /// Why a coordinator action couldn't run.
@@ -54,10 +56,13 @@ public enum CoordinatorEvent: Sendable, Equatable {
     /// The feature's session terminal is gone while the feature is still `in_progress` (the run's
     /// `sessionEndedNote` was written). Once per run, even across relaunches.
     case sessionEnded(featureId: Int64)
+    /// The feature's PR newly conflicts with its base branch, and the project resolves conflicts automatically: it was
+    /// sent back to In Progress and its session told (or queued to be resumed) to rebase and resolve them.
+    case conflictSentBack(featureId: Int64)
 
     public var featureId: Int64 {
         switch self {
-        case .queuedFeatureStarted(let id), .launchFailed(let id, _), .sessionEnded(let id): id
+        case .queuedFeatureStarted(let id), .launchFailed(let id, _), .sessionEnded(let id), .conflictSentBack(let id): id
         }
     }
 }
@@ -94,6 +99,9 @@ public final class ExecutionCoordinator {
     public private(set) var queue: [Int64] = []
     /// The bulk Execute overrides (model, effort, subagents) of queued features that had any, applied when they start.
     public private(set) var queuedSettings: [Int64: SessionSettings] = [:]
+    /// Queued features that wait to *resume* their latest session on this prompt (an automatic send-back), rather
+    /// than to start a new one.
+    public private(set) var queuedPrompts: [Int64: String] = [:]
     /// The app's global defaults (Settings), read at every start.
     public var globalSettings: @MainActor () -> SessionSettings = { .none }
     /// The agent types found for a repo (`AgentCatalog.discover`), read at every start and resume, so a
@@ -399,6 +407,48 @@ public final class ExecutionCoordinator {
         return .resumed
     }
 
+    /// `deliverSendBack` for a send-back Foreman made on its own (a PR that turned conflicting, or failing with
+    /// `sendBackOnFailure`), which respects the project's `maxParallel`: an ended session is resumed only if the
+    /// project has a free slot, else it is queued and resumed on the prompt when one frees (`drainQueue`). A live
+    /// Ghostty tab that can't be told gets a note saying so. It doesn't throw: a failure is reported as `launchFailed`
+    /// and kept in `lastError` (a failed resume also notes it, as `resume` does).
+    @discardableResult
+    public func deliverAutomaticSendBack(featureId: Int64, note: String) async -> SendBackDelivery {
+        do {
+            guard let detail = try store.detail(featureId: featureId) else { throw StoreError.noSuchFeature(featureId) }
+            let prompt = ClaudeCommand.sendBackPrompt(feature: detail.feature, project: detail.project, note: note)
+            await refreshLiveness()
+            if isLive(featureId: featureId) {
+                guard supportsSessionIO(featureId: featureId) else {
+                    try store.addNote(
+                        featureId: featureId, author: Self.author, kind: .note,
+                        body: "Foreman couldn't tell the session about this: it runs in a Ghostty tab. Tell it there.")
+                    return .ghosttyTab
+                }
+                try await send(text: prompt, featureId: featureId)
+                return .typed
+            }
+            guard !detail.runs.isEmpty, !starting.contains(featureId), !queue.contains(featureId) else {
+                return .noSession
+            }
+            let cap = max(1, detail.project.maxParallel)
+            let waiting = try queue.contains { try store.feature(id: $0)?.projectId == detail.project.id }
+            let live = liveCountByProject(features: try allFeatures())[detail.feature.projectId, default: 0]
+            guard !waiting, live < cap else {
+                queue.append(featureId)
+                queuedPrompts[featureId] = prompt
+                return .queued
+            }
+            try await resume(featureId: featureId, prompt: prompt)
+            return .resumed
+        } catch {
+            let reason = error.localizedDescription
+            lastError = "#\(featureId): \(reason)"
+            onEvent?(.launchFailed(featureId: featureId, reason: reason))
+            return .noSession
+        }
+    }
+
     /// Focuses the feature's live terminal.
     public func focus(featureId: Int64) async throws {
         try await launcher.focus(terminalId: try terminalId(featureId: featureId))
@@ -430,6 +480,7 @@ public final class ExecutionCoordinator {
     public func removeFromQueue(featureId: Int64) {
         queue.removeAll { $0 == featureId }
         queuedSettings[featureId] = nil
+        queuedPrompts[featureId] = nil
     }
 
     // MARK: - Refresh
@@ -528,9 +579,14 @@ public final class ExecutionCoordinator {
                 }
                 // Leave the queue before starting, so a failed launch isn't retried (and noted) every refresh.
                 let batch = queuedSettings[featureId] ?? .none
+                let prompt = queuedPrompts[featureId]
                 removeFromQueue(featureId: featureId)
                 do {
-                    if try await start([feature], newWindow: false, batch: batch).contains(featureId) {
+                    if let prompt {
+                        // An automatic send-back: its own session picks up where it left off.
+                        try await resume(featureId: featureId, prompt: prompt)
+                        if isLive(featureId: featureId) { onEvent?(.queuedFeatureStarted(featureId: featureId)) }
+                    } else if try await start([feature], newWindow: false, batch: batch).contains(featureId) {
                         onEvent?(.queuedFeatureStarted(featureId: featureId))
                     }
                 } catch {
@@ -543,8 +599,8 @@ public final class ExecutionCoordinator {
         }
     }
 
-    /// For features in `review` with a `prUrl`: records the PR's state, checks rollup and review decision, moves merged
-    /// ones to `done` and notes closed ones.
+    /// For features in `review` with a `prUrl`: records the PR's state, checks rollup, review decision and whether it
+    /// conflicts with its base, moves merged ones to `done` and notes closed ones.
     ///
     /// Features in `in_progress` with a `prUrl` (sent back for changes, or a session that pushed again without setting
     /// `review`) are checked too, but only for a merge (to `done`) or a close (noted): an open PR there writes nothing,
@@ -552,7 +608,13 @@ public final class ExecutionCoordinator {
     ///
     /// When an open PR's checks turn failing, or a reviewer requests changes, it writes one `foreman` note naming the
     /// failing checks, or, if the project has `sendBackOnFailure`, sends the feature back to In Progress with that as
-    /// the reason. Only a transition does that: a poll that finds the same state writes nothing.
+    /// the reason. Likewise when it turns conflicting, sent back if the project has `resolveConflicts`. Only a
+    /// transition does that: a poll that finds the same state writes nothing. GitHub's `UNKNOWN` mergeability keeps
+    /// what was known, so it is never a transition. A feature sent back keeps its conflict state while in progress, so
+    /// returning to review still conflicting doesn't send it back again.
+    ///
+    /// Each send-back's session is told after all the PRs are checked (`deliverAutomaticSendBack`, in feature order,
+    /// within the project's `maxParallel`).
     ///
     /// `gh` is slow, so every write is guarded: it only happens if the feature is still in review with the PR URL and
     /// PR fields that were checked. A feature that changed meanwhile is skipped silently.
@@ -566,8 +628,28 @@ public final class ExecutionCoordinator {
         }
         let inReview = Set(watched.filter { $0.status == .review }.compactMap(\.id))
         pendingMerges = pendingMerges.filter { inReview.contains($0.key) }
+        var sentBack: [AutomaticSendBack] = []
         for feature in watched {
-            await refreshPRState(of: feature)
+            if let sendBack = await refreshPRState(of: feature) { sentBack.append(sendBack) }
+        }
+        for sendBack in sentBack.sorted(by: { $0.featureId < $1.featureId }) {
+            await deliver(sendBack)
+        }
+    }
+
+    /// A feature `refreshPRState(of:)` sent back to In Progress, whose session is still to be told.
+    private struct AutomaticSendBack {
+        var featureId: Int64
+        /// The reason, as noted (without the "changes requested: " prefix).
+        var note: String
+        /// Whether the PR newly conflicted (and the project resolves conflicts).
+        var conflicts: Bool
+    }
+
+    private func deliver(_ sendBack: AutomaticSendBack) async {
+        let delivery = await deliverAutomaticSendBack(featureId: sendBack.featureId, note: sendBack.note)
+        if sendBack.conflicts, delivery != .noSession {
+            onEvent?(.conflictSentBack(featureId: sendBack.featureId))
         }
     }
 
@@ -580,16 +662,17 @@ public final class ExecutionCoordinator {
                 pendingMerges[featureId] = nil
                 return
             }
-            await refreshPRState(of: feature)
+            if let sendBack = await refreshPRState(of: feature) { await deliver(sendBack) }
         } catch {
             lastError = "#\(featureId): \(error.localizedDescription)"
         }
     }
 
-    private func refreshPRState(of feature: Feature) async {
-        guard let id = feature.id, let checked = feature.prUrl else { return }
+    /// Returns the send-back it made, if any, for the caller to deliver.
+    private func refreshPRState(of feature: Feature) async -> AutomaticSendBack? {
+        guard let id = feature.id, let checked = feature.prUrl else { return nil }
         let url = checked.trimmingCharacters(in: .whitespaces)
-        guard !url.isEmpty else { return }
+        guard !url.isEmpty else { return nil }
         let seenStatus = feature.status
         let seenState = feature.prState
         let seenSignals = feature.prSignals
@@ -597,11 +680,13 @@ public final class ExecutionCoordinator {
             $0.status == seenStatus && $0.prUrl == checked && $0.prState == seenState && $0.prSignals == seenSignals
         }
         do {
-            let status = try await prChecker.status(of: url)
+            var status = try await prChecker.status(of: url)
             if status.state != .open { pendingMerges[id] = nil }
-            guard status.state != seenState || status.signals != seenSignals else { return }
+            // GitHub hasn't worked out mergeability (yet): keep what was known.
+            if status.signals.conflicting == nil { status.signals.conflicting = seenSignals.conflicting }
+            guard status.state != seenState || status.signals != seenSignals else { return nil }
             // In progress, only a merge or a close is news: the session is still working on an open PR.
-            guard seenStatus == .review || status.state != .open else { return }
+            guard seenStatus == .review || status.state != .open else { return nil }
             switch status.state {
             case .merged:
                 do {
@@ -627,23 +712,42 @@ public final class ExecutionCoordinator {
                     author: Self.author, onlyIf: unchanged)
             case .open:
                 var change = FeatureChange(prState: .open, prSignals: status.signals)
-                if let problem = Self.reviewProblem(was: seenSignals, now: status) {
-                    if try store.project(id: feature.projectId)?.sendBackOnFailure == true {
-                        change.status = .inProgress
-                        change.statusNote = "changes requested: \(problem)"
-                    } else {
-                        change.statusNote = "\(problem) (\(url))"
-                    }
+                let project = try store.project(id: feature.projectId)
+                let review = Self.reviewProblem(was: seenSignals, now: status)
+                let conflictBase = Self.newConflict(was: seenSignals, now: status)
+                let resolves = conflictBase != nil && project?.resolveConflicts == true
+                let sendsBack = resolves || (review != nil && project?.sendBackOnFailure == true)
+                // A send-back's reason is what the session should do; a note says what happened.
+                let conflict = conflictBase.map {
+                    sendsBack ? MergeFailure.conflictsNote(base: $0) : "the pull request conflicts with \($0)"
+                }
+                let problem = [conflict, review].compactMap { $0 }.joined(separator: "; ")
+                if sendsBack {
+                    change.status = .inProgress
+                    change.statusNote = "changes requested: \(problem)"
+                } else if !problem.isEmpty {
+                    change.statusNote = "\(problem) (\(url))"
                 }
                 try store.updateFeature(id: id, change, author: Self.author, onlyIf: unchanged)
+                if sendsBack {
+                    return AutomaticSendBack(featureId: id, note: problem, conflicts: resolves)
+                }
             }
         } catch StoreError.precondition {
             // Changed since it was read (moved out of review, a new PR URL, or another refresh wrote first): the next
             // refresh sees the new state.
-            return
+            return nil
         } catch {
             lastError = "#\(id): \(error.localizedDescription)"
         }
+        return nil
+    }
+
+    /// The base branch's name when the PR newly conflicts with it. Nil otherwise, including while mergeability is
+    /// unknown.
+    nonisolated static func newConflict(was old: PRSignals, now status: PRStatus) -> String? {
+        guard status.signals.conflicting == true, old.conflicting != true else { return nil }
+        return status.baseBranch ?? "the base branch"
     }
 
     /// What newly went wrong on an open PR, for a note (or a Send Back reason): checks that turned failing (named), and
