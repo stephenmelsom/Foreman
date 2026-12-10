@@ -88,7 +88,7 @@ final class TmuxSandbox {
 }
 
 /// One at a time: each starts a tmux server and a few processes, and a burst of them starves timing-sensitive tests
-/// elsewhere (`OSAScriptRunnerTests.doesNotBlockTheMainActor`).
+/// elsewhere.
 @Suite(.enabled(if: TmuxSandbox.executable != nil, "needs tmux"), .serialized)
 struct TmuxLauncherTests {
     @Test func executeStartsADetachedSessionThatIsLiveAndOpensNoTab() async throws {
