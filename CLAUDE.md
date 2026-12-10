@@ -74,6 +74,29 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
 - **Builds by several agents at once**: give each agent its own build dir, `swift test --scratch-path .build/<name>`
   and `xcodebuild … -derivedDataPath .build/xcode-<name>`.
 
+## Worktrees (several agents work here at once)
+- The main checkout (`~/Code/Foreman`) always stays on `main`. Never `git switch`, `checkout`, commit or edit code
+  there: other sessions share it. Its only job is to be the clean base that worktrees branch from.
+- All new work goes in its own worktree under `.claude/worktrees/<branch>` (ignored by git), branched from the latest
+  `origin/main`: `git fetch origin && git worktree add -b <branch> .claude/worktrees/<branch> origin/main` (or start
+  the session with `claude --worktree <branch>`). Sessions that Foreman's Execute starts already get one. Never put
+  worktrees next to the repo (`../Foreman-*`) or in a session scratchpad, which gets cleaned up.
+- Do the whole task, build and tests inside the worktree, with your own build dirs (see Rules).
+- Don't `pkill Foreman`: the user and other sessions may have it open. Start test builds with `open -n` (or run the
+  binary with a temp `FOREMAN_DB`) and quit only the pid you started.
+
+## Finishing work
+When a task is done, commit it, push the branch and open a pull request against `main` with `gh pr create`, without
+waiting to be asked. Before pushing, run both `swift test` and the app's `xcodebuild … test` (GitHub runs no CI here),
+and say in the PR description that they passed. Don't merge the PR yourself.
+
+Once the PR is merged, clean up the worktrees and branches you created (leave other sessions' alone):
+- Remove the task's worktree (`cd` out of it first): `git worktree remove <path>`, then `git worktree prune`.
+- Delete its branch locally (`git branch -D <branch>`; `-d` doesn't see squash merges) and on GitHub if it's still
+  there (`git push origin --delete <branch>`).
+- Update `main` in the main checkout (`~/Code/Foreman`) with `git pull --ff-only`, but only if it is on `main`. Other
+  sessions share that checkout: never switch its branch or stash its changes to make the pull work.
+
 ## Build / run
 ```
 cd Packages/ForemanKit && swift test --scratch-path .build/main
