@@ -188,7 +188,7 @@ final class TempDefaults {
             FeatureNotification(
                 kind: .launchFailed, featureId: failed, subtitle: "repo", body: "#\(failed) Broken: Ghostty isn't installed."),
             FeatureNotification(
-                kind: .sessionEnded, featureId: queued, subtitle: "repo", body: "#\(queued) Queued is still in progress."),
+                kind: .sessionEnded, featureId: queued, subtitle: "repo", body: "#\(queued) Queued: session ended while in progress."),
         ], "a session that ends after review, or of a deleted feature, says nothing")
     }
 
@@ -230,6 +230,45 @@ final class TempDefaults {
         await model.coordinator.refreshLiveness()
         #expect(notifier.posted.map(\.kind) == [.sessionEnded, .queuedStarted])
         #expect(notifier.posted.map(\.featureId) == [ids[0], ids[1]])
+    }
+
+    @Test func aStalledRunNotifiesOnceAndItsClickSelectsTheFeature() async throws {
+        let launcher = FakeLauncher()
+        let temp = try TempModel(launcher: launcher, notifier: notifier, defaults: defaults.defaults)
+        let model = temp.model
+        model.simulatedLiveIds = nil
+        let p = try temp.addProject("repo")
+        let f = try temp.store.createFeature(projectId: p, title: "Dark mode", status: .ready).key
+        model.reload()
+        try await model.coordinator.execute(featureId: f)
+
+        launcher.close(terminalId: try #require(try temp.store.runs(featureId: f).last?.ghosttyTerminalId))
+        await model.coordinator.refreshLiveness()
+        await model.coordinator.refreshLiveness()
+        let stalled = FeatureNotification(
+            kind: .sessionEnded, featureId: f, subtitle: "repo",
+            body: "#\(f) Dark mode: session ended while in progress.")
+        #expect(notifier.posted == [stalled])
+
+        // A relaunched app polling the same ended run stays quiet.
+        let next = RecordingNotifier()
+        let relaunched = try AppModel(
+            storePath: temp.path, launcher: launcher, prChecker: FakePRStatusChecker(),
+            configuration: .testing, notifier: next, notificationDefaults: defaults.defaults)
+        await relaunched.coordinator.refreshLiveness()
+        #expect(next.posted.isEmpty)
+
+        notifier.onOpen?(f)
+        #expect(model.featureSelection == [f])
+
+        // A resumed session is a new run, so its end notifies again, unless the setting is off.
+        for (enabled, total) in [(true, 2), (false, 2)] {
+            defaults.defaults.set(enabled, forKey: NotificationKind.sessionEnded.defaultsKey)
+            try await model.coordinator.resume(featureId: f)
+            launcher.close(terminalId: try #require(try temp.store.runs(featureId: f).last?.ghosttyTerminalId))
+            await model.coordinator.refreshLiveness()
+            #expect(notifier.posted.count == total)
+        }
     }
 
     // MARK: - Clicking

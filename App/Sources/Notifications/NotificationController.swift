@@ -112,7 +112,7 @@ final class NotificationController {
             // A session that finished its work (review, done, dropped) ending is expected.
             guard !(feature.status == .review || feature.status.isClosed) else { return }
             post(.sessionEnded, feature, projectNames,
-                body: "\(Self.label(feature)) is still \(feature.status.title.lowercased()).")
+                body: "\(Self.label(feature)): session ended while \(feature.status.title.lowercased()).")
         case .conflictSentBack:
             post(.mergeConflict, feature, projectNames,
                 body: "\(Self.label(feature)) conflicts with its base branch: sent back to resolve them.")
