@@ -29,12 +29,16 @@ final class TempStore {
 
         #expect(!project.cleanUpOnMerge)
         #expect(!project.deleteMergedBranch)
+        #expect(project.mergeMethod == nil)
+        #expect(!project.mergeDeletesBranch)
 
         var edited = project
         edited.maxParallel = 2
         edited.doneKind = .commit
         edited.cleanUpOnMerge = true
         edited.deleteMergedBranch = true
+        edited.mergeMethod = .rebase
+        edited.mergeDeletesBranch = true
         try store.updateProject(edited)
         let fetched = try #require(try store.project(id: project.id!))
         #expect(fetched.maxParallel == 2)
@@ -42,6 +46,12 @@ final class TempStore {
         #expect(fetched.doneChecklist == Project.defaultDoneChecklist)
         #expect(fetched.cleanUpOnMerge)
         #expect(fetched.deleteMergedBranch)
+        #expect(fetched.mergeMethod == .rebase)
+        #expect(fetched.mergeDeletesBranch)
+
+        edited.mergeMethod = nil
+        try store.updateProject(edited)
+        #expect(try store.project(id: project.id!)?.mergeMethod == nil)
     }
 
     @Test func featuresSortByStatusThenPriority() throws {

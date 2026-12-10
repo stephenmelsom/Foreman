@@ -49,4 +49,67 @@
         var state: PRState = .open
         func state(of prUrl: String) async throws -> PRState { state }
     }
+
+    /// A GitHub in memory, for `-ForemanFakes` and the app tests: every PR starts open, clean and approved with passing
+    /// checks; merging records the request and marks it merged (or, with `--auto`, enables auto-merge). Checks PR
+    /// state too, so a merge reaches `done` as it would with `gh`.
+    final class FakePRMerger: PRMerger, PRStatusChecker {
+        private let state = Mutex<State>(State())
+
+        private struct State {
+            var statuses: [String: PRMergeStatus] = [:]
+            var requests: [MergeRequest] = []
+            var failure: MergeFailure?
+        }
+
+        init() {}
+
+        static let head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
+
+        var requests: [MergeRequest] { state.withLock { $0.requests } }
+
+        /// The next merges fail with `failure` (nil: they succeed).
+        func setFailure(_ failure: MergeFailure?) { state.withLock { $0.failure = failure } }
+
+        func set(_ status: PRMergeStatus) { state.withLock { $0.statuses[status.url] = status } }
+
+        private static func initial(_ url: String) -> PRMergeStatus {
+            let number = Int(url.split(separator: "/").last ?? "") ?? 1
+            return PRMergeStatus(
+                url: url, number: number, title: "Pull request #\(number)", state: .open, headRefOid: head,
+                reviewDecision: .approved, checks: PRChecks(passed: 3))
+        }
+
+        func mergeStatus(of prUrl: String) async throws -> PRMergeStatus {
+            state.withLock { $0.statuses[prUrl] ?? Self.initial(prUrl) }
+        }
+
+        func state(of prUrl: String) async throws -> PRState {
+            state.withLock { $0.statuses[prUrl]?.state ?? .open }
+        }
+
+        func repoMergeSettings(_ repo: RepoReference) async throws -> RepoMergeSettings {
+            RepoMergeSettings(allowedMethods: MergeMethod.allCases)
+        }
+
+        func merge(_ request: MergeRequest) async throws {
+            try state.withLock { state in
+                state.requests.append(request)
+                if let failure = state.failure { throw failure }
+                var status = state.statuses[request.url] ?? Self.initial(request.url)
+                if request.auto {
+                    status.autoMerge = PRAutoMerge(method: request.method, enabledAt: Date())
+                } else if status.isMergeQueueEnabled {
+                    status.isInMergeQueue = true
+                } else {
+                    status.state = .merged
+                }
+                state.statuses[request.url] = status
+            }
+        }
+
+        func disableAutoMerge(prUrl: String) async throws {
+            state.withLock { $0.statuses[prUrl]?.autoMerge = nil }
+        }
+    }
 #endif

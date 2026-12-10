@@ -5,7 +5,13 @@ struct SendBackSheet: View {
     let model: AppModel
     let featureId: Int64
     @Environment(\.dismiss) private var dismiss
-    @State private var note = ""
+    @State private var note: String
+
+    init(model: AppModel, featureId: Int64, note: String = "") {
+        self.model = model
+        self.featureId = featureId
+        _note = State(initialValue: note)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {

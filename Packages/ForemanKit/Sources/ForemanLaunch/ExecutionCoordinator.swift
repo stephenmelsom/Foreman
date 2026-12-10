@@ -63,10 +63,20 @@ public final class ExecutionCoordinator {
     public static let author = "foreman"
     /// The note written once per run when its terminal disappears while the feature is `in_progress`.
     public static let sessionEndedNote = "Session ended while in progress"
+    /// Author of the notes of actions the user took through the coordinator (merging).
+    public static let userAuthor = "user"
 
     public let store: FeatureStore
     public let launcher: any TerminalLauncher
     public let prChecker: any PRStatusChecker
+    /// Merges PRs for the app. Nil: merging is unavailable (`MergeError.unavailable`).
+    public let merger: (any PRMerger)?
+    /// Features whose PR waits on GitHub after a merge from the app (auto-merge, a merge queue, a merge GitHub hasn't
+    /// reported yet), checked every `runBackgroundRefresh(merges:)`. In memory only; the merge confirmation reads the
+    /// truth again.
+    public private(set) var pendingMerges: [Int64: PendingMerge] = [:]
+    /// Features whose merge is running.
+    public private(set) var merging: Set<Int64> = []
 
     /// Feature ids waiting for a free slot, in start order. In memory only: lost when the app quits.
     public private(set) var queue: [Int64] = []
@@ -101,10 +111,14 @@ public final class ExecutionCoordinator {
     /// Bumped whenever a launch opens terminals, so a liveness poll that began before can tell it is stale.
     private var launchGeneration = 0
 
-    public init(store: FeatureStore, launcher: any TerminalLauncher, prChecker: any PRStatusChecker) {
+    public init(
+        store: FeatureStore, launcher: any TerminalLauncher, prChecker: any PRStatusChecker,
+        merger: (any PRMerger)? = nil
+    ) {
         self.store = store
         self.launcher = launcher
         self.prChecker = prChecker
+        self.merger = merger
         latestRuns = (try? store.latestRuns()) ?? [:]
     }
 
@@ -482,41 +496,169 @@ public final class ExecutionCoordinator {
             lastError = error.localizedDescription
             return
         }
+        let inReview = Set(reviewing.compactMap(\.id))
+        pendingMerges = pendingMerges.filter { inReview.contains($0.key) }
         for feature in reviewing {
-            guard let id = feature.id, let checked = feature.prUrl else { continue }
-            let url = checked.trimmingCharacters(in: .whitespaces)
-            guard !url.isEmpty else { continue }
-            let unchanged: @Sendable (Feature) -> Bool = { $0.status == .review && $0.prUrl == checked }
-            do {
-                let state = try await prChecker.state(of: url)
-                guard state != feature.prState else { continue }
-                switch state {
-                case .merged:
-                    do {
-                        try store.updateFeature(
-                            id: id, FeatureChange(status: .done, prState: .merged, statusNote: "pull request merged"),
-                            author: Self.author, onlyIf: unchanged)
-                        await cleanUpAfterMerge(featureId: id)
-                    } catch let violation as DoneContractViolation {
-                        // The project's contract wants more than a PR (e.g. a branch): record the state only.
-                        try store.updateFeature(id: id, FeatureChange(prState: .merged), author: Self.author, onlyIf: unchanged)
-                        lastError = "#\(id) was merged but can't move to Done: \(violation.localizedDescription)"
-                    }
-                case .closed:
-                    try store.updateFeature(id: id, FeatureChange(prState: .closed), author: Self.author, onlyIf: unchanged)
-                    try store.addNote(
-                        featureId: id, author: Self.author, kind: .note,
-                        body: "The pull request was closed without merging: \(url)")
-                case .open:
-                    try store.updateFeature(id: id, FeatureChange(prState: .open), author: Self.author, onlyIf: unchanged)
-                }
-            } catch StoreError.precondition {
-                // Changed since it was read (moved out of review, or a new PR URL): the next refresh sees the new state.
-                continue
-            } catch {
-                lastError = "#\(id): \(error.localizedDescription)"
-            }
+            await refreshPRState(of: feature)
         }
+    }
+
+    /// `refreshPRStates` for one feature, now (after a merge from the app, rather than at the next poll). Does nothing
+    /// unless it is in `review` with a `prUrl`.
+    public func refreshPRState(featureId: Int64) async {
+        do {
+            guard let feature = try store.feature(id: featureId) else { return }
+            guard feature.status == .review else {
+                pendingMerges[featureId] = nil
+                return
+            }
+            await refreshPRState(of: feature)
+        } catch {
+            lastError = "#\(featureId): \(error.localizedDescription)"
+        }
+    }
+
+    private func refreshPRState(of feature: Feature) async {
+        guard let id = feature.id, let checked = feature.prUrl else { return }
+        let url = checked.trimmingCharacters(in: .whitespaces)
+        guard !url.isEmpty else { return }
+        let unchanged: @Sendable (Feature) -> Bool = { $0.status == .review && $0.prUrl == checked }
+        do {
+            let state = try await prChecker.state(of: url)
+            if state != .open { pendingMerges[id] = nil }
+            guard state != feature.prState else { return }
+            switch state {
+            case .merged:
+                do {
+                    try store.updateFeature(
+                        id: id, FeatureChange(status: .done, prState: .merged, statusNote: "pull request merged"),
+                        author: Self.author, onlyIf: unchanged)
+                    await cleanUpAfterMerge(featureId: id)
+                } catch let violation as DoneContractViolation {
+                    // The project's contract wants more than a PR (e.g. a branch): record the state only.
+                    try store.updateFeature(id: id, FeatureChange(prState: .merged), author: Self.author, onlyIf: unchanged)
+                    lastError = "#\(id) was merged but can't move to Done: \(violation.localizedDescription)"
+                }
+            case .closed:
+                try store.updateFeature(id: id, FeatureChange(prState: .closed), author: Self.author, onlyIf: unchanged)
+                try store.addNote(
+                    featureId: id, author: Self.author, kind: .note,
+                    body: "The pull request was closed without merging: \(url)")
+            case .open:
+                try store.updateFeature(id: id, FeatureChange(prState: .open), author: Self.author, onlyIf: unchanged)
+            }
+        } catch StoreError.precondition {
+            // Changed since it was read (moved out of review, or a new PR URL): the next refresh sees the new state.
+            return
+        } catch {
+            lastError = "#\(id): \(error.localizedDescription)"
+        }
+    }
+
+    /// Checks the PRs waiting on GitHub after a merge from the app (`pendingMerges`), so they reach `done` soon after
+    /// GitHub merges them rather than at the next full poll.
+    public func refreshPendingMerges() async {
+        for featureId in pendingMerges.keys.sorted() {
+            await refreshPRState(featureId: featureId)
+        }
+    }
+
+    // MARK: - Merging
+
+    /// Reads what the merge confirmation shows: the PR's state, checks, reviews and head, what the repo allows, the
+    /// project's defaults and whether a session is still open. Only for a feature in `review` with a `prUrl`.
+    /// A PR that turns out merged or closed already is recorded straight away (merged: the feature moves to `done`).
+    public func prepareMerge(featureId: Int64) async throws -> MergePreparation {
+        guard let merger else { throw MergeError.unavailable }
+        guard let feature = try store.feature(id: featureId) else { throw StoreError.noSuchFeature(featureId) }
+        guard feature.status == .review else { throw MergeError.notInReview(featureId: featureId) }
+        let url = (feature.prUrl ?? "").trimmingCharacters(in: .whitespaces)
+        guard !url.isEmpty else { throw MergeError.noPullRequest(featureId: featureId) }
+        guard let project = try store.project(id: feature.projectId) else {
+            throw StoreError.noSuchProject(feature.projectId)
+        }
+        async let status = merger.mergeStatus(of: url)
+        async let repoSettings = try? merger.repoMergeSettings(.pullRequest(url: url))
+        let pr = try await status
+        let repo = await repoSettings ?? .unknown
+        if pr.state != .open {
+            await refreshPRState(featureId: featureId)
+        } else if pr.isInMergeQueue {
+            pendingMerges[featureId] = .queued
+        } else if let auto = pr.autoMerge {
+            pendingMerges[featureId] = .autoMerge(auto.method)
+        } else {
+            pendingMerges[featureId] = nil
+        }
+        let live = isLive(featureId: featureId) || starting.contains(featureId)
+        return MergePreparation(
+            featureId: featureId, featureTitle: feature.title, prUrl: url, status: pr, repo: repo,
+            defaultMethod: repo.method(preferring: project.mergeMethod),
+            deleteBranchByDefault: project.mergeDeletesBranch,
+            liveSessionRunId: live ? (latestRuns[featureId]?.id ?? 0) : nil)
+    }
+
+    /// Merges the PR the user confirmed (`gh pr merge … --match-head-commit <the head they saw>`), notes it (author
+    /// `user`), and, when it merged, refreshes the PR state at once so the feature moves to `done` through the usual
+    /// path and its `DoneContract`. Auto-merge and merge-queue outcomes wait in `pendingMerges`.
+    ///
+    /// Throws `MergeFailure` with `gh`'s reason (head moved, conflicts, checks, permissions…), and `MergeError` if the
+    /// feature left review or got another PR since the confirmation was prepared.
+    @discardableResult
+    public func merge(_ preparation: MergePreparation, options: MergeOptions) async throws -> MergeOutcome {
+        guard let merger else { throw MergeError.unavailable }
+        let id = preparation.featureId
+        guard let feature = try store.feature(id: id), feature.status == .review,
+            (feature.prUrl ?? "").trimmingCharacters(in: .whitespaces) == preparation.prUrl
+        else { throw MergeError.changed(featureId: id) }
+        guard merging.insert(id).inserted else { throw MergeError.inFlight(featureId: id) }
+        defer { merging.remove(id) }
+
+        let request = preparation.request(options)
+        try await merger.merge(request)
+
+        // What happened: gh says little when it isn't on a terminal, so ask GitHub again.
+        let after = try? await merger.mergeStatus(of: preparation.prUrl)
+        let outcome: MergeOutcome
+        if after?.state == .merged {
+            outcome = .merged(request.method)
+        } else if preparation.status.isMergeQueueEnabled || after?.isInMergeQueue == true {
+            outcome = .queued
+        } else if request.auto || after?.autoMerge != nil {
+            outcome = .autoMergeEnabled(request.method)
+        } else {
+            // gh succeeded without --auto, so it merged; GitHub just hasn't said so yet. The pending check confirms it.
+            outcome = .merged(request.method)
+        }
+        _ = try? store.addNote(featureId: id, author: Self.userAuthor, kind: .note, body: outcome.note)
+        switch outcome {
+        case .merged:
+            pendingMerges[id] = nil
+            await refreshPRState(featureId: id)
+            if (try? store.feature(id: id))?.status == .review { pendingMerges[id] = .merging }
+        case .autoMergeEnabled(let method): pendingMerges[id] = .autoMerge(method)
+        case .queued: pendingMerges[id] = .queued
+        }
+        return outcome
+    }
+
+    /// Turns auto-merge off (`gh pr merge --disable-auto`) and notes it (author `user`). Throws `MergeFailure`.
+    public func cancelAutoMerge(featureId: Int64) async throws {
+        guard let merger else { throw MergeError.unavailable }
+        guard let feature = try store.feature(id: featureId) else { throw StoreError.noSuchFeature(featureId) }
+        let url = (feature.prUrl ?? "").trimmingCharacters(in: .whitespaces)
+        guard !url.isEmpty else { throw MergeError.noPullRequest(featureId: featureId) }
+        try await merger.disableAutoMerge(prUrl: url)
+        pendingMerges[featureId] = nil
+        _ = try? store.addNote(
+            featureId: featureId, author: Self.userAuthor, kind: .note, body: "Auto-merge cancelled via Foreman")
+    }
+
+    /// What the project's repo allows (`gh repo view` in its checkout), for its settings.
+    public func repoMergeSettings(projectId: Int64) async throws -> RepoMergeSettings {
+        guard let merger else { throw MergeError.unavailable }
+        guard let project = try store.project(id: projectId) else { throw StoreError.noSuchProject(projectId) }
+        return try await merger.repoMergeSettings(.checkout(path: project.repoPath))
     }
 
     // MARK: - Worktree cleanup
@@ -657,12 +799,16 @@ public final class ExecutionCoordinator {
         }
     }
 
-    /// Runs `refreshLiveness` every `liveness` and `refreshPRStates` every `prs`, until the task is cancelled.
-    /// The two loops are independent child tasks, so a slow `gh` never delays liveness or the queue.
-    public func runBackgroundRefresh(liveness: Duration = .seconds(3), prs: Duration = .seconds(300)) async {
+    /// Runs `refreshLiveness` every `liveness`, `refreshPRStates` every `prs` and `refreshPendingMerges` every
+    /// `merges`, until the task is cancelled. The loops are independent child tasks, so a slow `gh` never delays
+    /// liveness or the queue.
+    public func runBackgroundRefresh(
+        liveness: Duration = .seconds(3), prs: Duration = .seconds(300), merges: Duration = .seconds(20)
+    ) async {
         await withDiscardingTaskGroup { group in
             group.addTask { await self.repeatEvery(liveness) { await $0.refreshLiveness() } }
             group.addTask { await self.repeatEvery(prs) { await $0.refreshPRStates() } }
+            group.addTask { await self.repeatEvery(merges) { await $0.refreshPendingMerges() } }
         }
     }
 

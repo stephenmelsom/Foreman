@@ -1,4 +1,5 @@
 import AppKit
+import ForemanLaunch
 import ForemanStore
 import SwiftUI
 
@@ -8,6 +9,8 @@ struct ProjectSettingsSheet: View {
 
     /// A copy edited locally and written on Save. Seeded once from the project passed in.
     @State private var project: Project
+    /// What the repo allows (`gh repo view`), once known. Nil: every method is offered.
+    @State private var repoSettings: RepoMergeSettings?
 
     init(model: AppModel, project: Project) {
         self.model = model
@@ -70,6 +73,23 @@ struct ProjectSettingsSheet: View {
                 }
 
                 Section {
+                    Picker("Merge method", selection: $project.mergeMethod) {
+                        Text(repoDefaultTitle).tag(MergeMethod?.none)
+                        ForEach(offeredMethods, id: \.self) { method in
+                            Text(method.title).tag(MergeMethod?.some(method))
+                        }
+                    }
+                    Toggle("Delete the branch on GitHub after merging", isOn: $project.mergeDeletesBranch)
+                        .help("gh pr merge --delete-branch. The local branch stays in the feature's worktree until worktree cleanup.")
+                } header: {
+                    Text("Merging")
+                } footer: {
+                    Text("The defaults Merge starts with. Merging always asks first, and only you can merge: sessions can't.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section {
                     Picker("Done when", selection: $project.doneKind) {
                         ForEach(DoneKind.allCases, id: \.self) { kind in
                             Text(kind.title).tag(kind)
@@ -104,7 +124,23 @@ struct ProjectSettingsSheet: View {
                 .disabled(project.name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
-        .frame(width: 540, height: 700)
+        .frame(width: 540, height: 760)
+        .task {
+            guard let id = project.id else { return }
+            repoSettings = await model.repoMergeSettings(projectId: id)
+        }
+    }
+
+    /// The methods the repo allows (all of them until `gh repo view` answers), plus the one already chosen.
+    private var offeredMethods: [MergeMethod] {
+        let allowed = repoSettings?.allowedMethods ?? MergeMethod.preferenceOrder
+        return MergeMethod.preferenceOrder.filter { allowed.contains($0) || $0 == project.mergeMethod }
+    }
+
+    /// "Repository default (Squash and merge)" once `gh repo view` answered.
+    private var repoDefaultTitle: String {
+        guard let first = repoSettings?.allowedMethods.first else { return "Repository default" }
+        return "Repository default (\(first.title))"
     }
 
     /// The project's model as text: empty when unset.

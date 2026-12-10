@@ -1,3 +1,4 @@
+import ForemanLaunch
 import ForemanStore
 import SwiftUI
 
@@ -20,6 +21,7 @@ struct FeatureListView: View {
                             isLive: model.isLive(feature.key),
                             isQueued: model.isQueued(feature.key),
                             isStalled: model.isStalled(feature),
+                            pendingMerge: model.pendingMerge(feature.key),
                             hasActivity: model.hasRecentActivity(feature.key))
                     }
                 } header: {
@@ -35,6 +37,11 @@ struct FeatureListView: View {
                 .disabled(!model.canExecute(selection: ids))
                 if ids.count == 1, let id = ids.first {
                     Divider()
+                    if model.feature(id: id)?.status == .review {
+                        Button("Merge…") { model.requestMerge(featureId: id) }
+                            .disabled(!model.canMerge(id))
+                        Button("Send Back…") { model.requestSendBack(featureId: id) }
+                    }
                     if model.feature(id: id)?.status.isClosed == true, model.hasWorktree(id) {
                         Button("Clean Up Worktree") { model.cleanUpWorktree(featureId: id) }
                             .disabled(model.worktreeCleanupRefusal(id) != nil)
@@ -107,6 +114,7 @@ struct FeatureRow: View {
     let isLive: Bool
     let isQueued: Bool
     let isStalled: Bool
+    var pendingMerge: PendingMerge? = nil
     let hasActivity: Bool
 
     var body: some View {
@@ -140,6 +148,7 @@ struct FeatureRow: View {
                 TagBadge.stalled
                     .help("The session ended while the feature is in progress. Resume it, or send it back to Ready.")
             }
+            if let pendingMerge { TagBadge.pendingMerge(pendingMerge) }
             StatusPill(status: feature.status)
         }
         .padding(.vertical, 2)

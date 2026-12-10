@@ -14,15 +14,17 @@ final class TempModel {
 
     init(
         watchChanges: Bool = false, launcher: FakeLauncher = FakeLauncher(), notifier: (any FeatureNotifier)? = nil,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard, github: FakePRMerger? = nil
     ) throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("foreman-app-tests-\(UUID().uuidString)")
         path = dir.appendingPathComponent("foreman.db").path
         var configuration = AppConfiguration.testing
         configuration.watchChanges = watchChanges
+        // With a fake GitHub, it answers PR state checks too, so merges reach done.
         model = try AppModel(
-            storePath: path, launcher: launcher, prChecker: FakePRStatusChecker(), configuration: configuration,
-            notifier: notifier, notificationDefaults: defaults)
+            storePath: path, launcher: launcher, prChecker: github ?? FakePRStatusChecker(),
+            merger: github ?? FakePRMerger(),
+            configuration: configuration, notifier: notifier, notificationDefaults: defaults)
         model.simulatedLiveIds = []
     }
 

@@ -21,6 +21,10 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
       terminal id (`foreman-<id>` is tmux, a UUID is Ghostty).
     - `BatchPlanner` decides what a bulk Execute starts, queues or skips.
     - `GitHubCLIStatusChecker` (`PRStatusChecker`) reads PR state through `gh`.
+    - `GitHubCLIMerger` (`PRMerger`) reads what a merge confirmation shows and runs `gh pr merge`, always with
+      `--match-head-commit`. Merging is user-only: the app's Merge sheet calls `ExecutionCoordinator.prepareMerge` /
+      `merge`; the MCP server has no merge tool, and must never get one. Its `gh` parsing is tested against
+      `Tests/ForemanLaunchTests/Fixtures`.
     - `ExecutionCoordinator` is the app's single entry point for running features (and cleaning up their worktrees).
     - `WorktreeCleaner` (+ `WorktreeGit`) finds and removes closed features' `.claude/worktrees/<name>`, never forced.
       Tests use real worktrees of a temp repo (`TempRepo`), never the user's repos.

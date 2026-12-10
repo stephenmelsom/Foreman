@@ -1,3 +1,4 @@
+import ForemanLaunch
 import ForemanStore
 import SwiftUI
 
@@ -50,4 +51,16 @@ struct TagBadge: View {
     static let live = TagBadge(title: "Live", systemImage: "terminal", color: Theme.live)
     static let queued = TagBadge(title: "Queued", systemImage: "clock", color: Theme.queued)
     static let stalled = TagBadge(title: "Stalled", systemImage: "exclamationmark.triangle", color: Theme.stalled)
+
+    /// A PR waiting on GitHub after a merge from the app: "Auto-merge", "Queued" or "Merging".
+    static func pendingMerge(_ pending: PendingMerge) -> some View {
+        let (symbol, help) =
+            switch pending {
+            case .autoMerge:
+                ("clock.arrow.circlepath", "Auto-merge is on: GitHub merges the PR once its requirements pass.")
+            case .queued: ("list.number", "The PR is in its base branch's merge queue.")
+            case .merging: ("arrow.triangle.merge", "Merged with gh; waiting for GitHub to report it.")
+            }
+        return TagBadge(title: pending.title, systemImage: symbol, color: Theme.merge).help(help)
+    }
 }

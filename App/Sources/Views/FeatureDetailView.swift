@@ -1,4 +1,5 @@
 import AppKit
+import ForemanLaunch
 import ForemanStore
 import SwiftUI
 
@@ -247,6 +248,7 @@ private struct DetailHeader: View {
                 StatusPill(status: feature.status)
                 if isLive { TagBadge.live }
                 if model.isStalled(feature) { TagBadge.stalled }
+                if let pending = model.pendingMerge(id) { TagBadge.pendingMerge(pending) }
                 if isQueued {
                     TagBadge.queued
                     Button("Remove from Queue") { model.removeFromQueue(featureId: id) }
@@ -283,7 +285,14 @@ private struct DetailHeader: View {
                 .disabled(!isLive)
                 .help("Bring the session's terminal to the front")
             Spacer(minLength: 8)
-            Button("Send Back…", systemImage: "arrow.uturn.backward") { model.activeSheet = .sendBack(id) }
+            if feature.status == .review {
+                let mergeRefusal = model.mergeRefusal(id)
+                Button("Merge…", systemImage: "arrow.triangle.merge") { model.requestMerge(featureId: id) }
+                    .prominent(mergeRefusal == nil)
+                    .disabled(mergeRefusal != nil)
+                    .help(mergeRefusal ?? "Review the PR's checks and merge it (gh pr merge)")
+            }
+            Button("Send Back…", systemImage: "arrow.uturn.backward") { model.requestSendBack(featureId: id) }
                 .disabled(feature.status != .review)
                 .help("Request changes: back to In Progress with a note")
             Button("Drop", systemImage: "xmark.circle", role: .destructive) { model.drop(featureId: id) }
