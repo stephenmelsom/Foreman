@@ -235,13 +235,15 @@ public final class TmuxLauncher: TerminalLauncher {
         var name: String
         var session: String
         var activity: Int
+        /// The terminal it runs in (`/dev/ttys011`), which is how its Ghostty tab is found.
+        var tty: String = ""
     }
 
     enum FocusAction: Equatable {
         /// A client already shows the session: bring its tab forward.
-        case raise
+        case raise(Client)
         /// Point this client at the session.
-        case switchClient(String)
+        case switchClient(Client)
         /// Open a tab attached to the session.
         case openTab
     }
@@ -250,9 +252,9 @@ public final class TmuxLauncher: TerminalLauncher {
     /// switch the most recently used client; else open a tab. With `tabPerSession`, a session nobody shows gets its
     /// own tab rather than taking over another session's.
     static func focusAction(session: String, clients: [Client], tabPerSession: Bool) -> FocusAction {
-        if clients.contains(where: { $0.session == session }) { return .raise }
+        if let client = clients.first(where: { $0.session == session }) { return .raise(client) }
         if !tabPerSession, let client = clients.max(by: { $0.activity < $1.activity }) {
-            return .switchClient(client.name)
+            return .switchClient(client)
         }
         return .openTab
     }
@@ -264,11 +266,11 @@ public final class TmuxLauncher: TerminalLauncher {
         }
         let perSession = tabPerSession()
         switch Self.focusAction(session: terminalId, clients: try await clients(server), tabPerSession: perSession) {
-        case .raise:
-            try await raise(tab: state.withLock { $0.sessionTabs[terminalId] ?? $0.viewerTab })
+        case .raise(let client):
+            try await raise(client: client, tab: state.withLock { $0.sessionTabs[terminalId] ?? $0.viewerTab })
         case .switchClient(let client):
-            _ = try await server.check(["switch-client", "-c", client, "-t", "=\(terminalId)"])
-            try await raise(tab: state.withLock { $0.viewerTab })
+            _ = try await server.check(["switch-client", "-c", client.name, "-t", "=\(terminalId)"])
+            try await raise(client: client, tab: state.withLock { $0.viewerTab })
         case .openTab:
             let tab = try await viewer.open([attachSpec(session: terminalId, server: server)], newWindow: false).first
             state.withLock { state in
@@ -277,19 +279,27 @@ public final class TmuxLauncher: TerminalLauncher {
         }
     }
 
-    /// Brings the tab forward, or (if it's unknown or gone, e.g. the client runs in a tab an earlier Foreman opened)
-    /// just Ghostty.
-    private func raise(tab: String?) async throws {
+    /// Brings the client's tab forward: the Ghostty terminal on its tty, which works whichever Foreman opened the
+    /// tab (one opened by an earlier Foreman, before a restart, has no tab id this process knows). Else the tab
+    /// recorded for it, else just Ghostty.
+    private func raise(client: Client, tab: String?) async throws {
+        if !client.tty.isEmpty, (try? await viewer.focus(tty: client.tty)) != nil { return }
         if let tab, (try? await viewer.focus(terminalId: tab)) != nil { return }
         try await viewer.activate()
     }
 
     private func clients(_ server: TmuxServer) async throws -> [Client] {
-        let output = try await server.check(["list-clients", "-F", "#{client_name}\t#{client_session}\t#{client_activity}"])
-        return output.split(whereSeparator: \.isNewline).compactMap { line in
+        let output = try await server.check([
+            "list-clients", "-F", "#{client_name}\t#{client_session}\t#{client_activity}\t#{client_tty}",
+        ])
+        return Self.parseClients(output)
+    }
+
+    static func parseClients(_ text: String) -> [Client] {
+        text.split(whereSeparator: \.isNewline).compactMap { line in
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
-            guard fields.count == 3 else { return nil }
-            return Client(name: fields[0], session: fields[1], activity: Int(fields[2]) ?? 0)
+            guard fields.count == 4 else { return nil }
+            return Client(name: fields[0], session: fields[1], activity: Int(fields[2]) ?? 0, tty: fields[3])
         }
     }
 

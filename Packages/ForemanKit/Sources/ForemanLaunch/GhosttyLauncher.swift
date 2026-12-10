@@ -63,6 +63,11 @@ public final class GhosttyLauncher: TerminalLauncher {
         _ = try await runScript(GhosttyScript.focus(terminalId: terminalId))
     }
 
+    public func focus(tty: String) async throws {
+        guard isInstalled() else { throw LaunchError.ghosttyNotInstalled }
+        _ = try await runScript(GhosttyScript.focus(tty: tty))
+    }
+
     public func liveTerminalIds() async throws -> Set<String> {
         // Asking a closed Ghostty would launch it.
         guard isInstalled(), isRunning() else { return [] }
@@ -82,6 +87,8 @@ public protocol TerminalViewer: Sendable {
     func open(_ specs: [LaunchSpec], newWindow: Bool) async throws -> [LaunchedTerminal]
     /// Brings the tab to the front; throws if it no longer exists.
     func focus(terminalId: String) async throws
+    /// Brings the tab whose terminal runs on `tty` (`/dev/ttys011`) to the front; throws if there is none.
+    func focus(tty: String) async throws
     /// Brings the app to the front.
     func activate() async throws
 }

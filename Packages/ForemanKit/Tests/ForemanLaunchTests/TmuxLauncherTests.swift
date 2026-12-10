@@ -8,12 +8,18 @@ actor FakeViewer: TerminalViewer {
     private(set) var opened: [LaunchSpec] = []
     private(set) var openCalls: [(count: Int, newWindow: Bool)] = []
     private(set) var focused: [String] = []
+    /// The ttys `focus(tty:)` raised, in order.
+    private(set) var focusedTTYs: [String] = []
     private(set) var activations = 0
     private var counter = 0
     /// Tab ids `focus` fails for, as if the user closed them.
     var closedTabs: Set<String> = []
 
+    /// Ttys `focus(tty:)` fails for, as if no tab ran on them.
+    var unknownTTYs: Set<String> = []
+
     func close(_ tab: String) { closedTabs.insert(tab) }
+    func forget(tty: String) { unknownTTYs.insert(tty) }
 
     func open(_ specs: [LaunchSpec], newWindow: Bool) async throws -> [LaunchedTerminal] {
         openCalls.append((specs.count, newWindow))
@@ -27,6 +33,11 @@ actor FakeViewer: TerminalViewer {
     func focus(terminalId: String) async throws {
         if closedTabs.contains(terminalId) { throw LaunchError.script(message: "no such terminal", code: -1728) }
         focused.append(terminalId)
+    }
+
+    func focus(tty: String) async throws {
+        if unknownTTYs.contains(tty) { throw LaunchError.script(message: "no such terminal", code: -1728) }
+        focusedTTYs.append(tty)
     }
 
     func activate() async throws { activations += 1 }
@@ -84,6 +95,19 @@ final class TmuxSandbox {
         let output = try await ProcessRunner.run(
             executable: try #require(Self.executable), arguments: ["-L", socket] + arguments, timeout: .seconds(10))
         return output.stdout
+    }
+
+    /// A tmux client attached to `session`, in a pseudo-terminal `script` makes (a viewer tab without Ghostty). It
+    /// detaches when the server is killed; terminate it sooner if the test ends early.
+    func attachClient(session: String) throws -> Process {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/script")
+        process.arguments = ["-q", "/dev/null", try #require(Self.executable).path, "-L", socket, "attach-session", "-t", "=\(session)"]
+        process.standardInput = Pipe()  // Kept open: on end of input `script` would quit.
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        return process
     }
 
     /// Polls `condition` every 20 ms for up to 5 s.
@@ -245,6 +269,34 @@ struct TmuxLauncherTests {
         }
     }
 
+    /// Regression: a viewer tab opened by an earlier Foreman (before a restart) has no tab id this process knows, so
+    /// Focus switched it to the session but only activated Ghostty, leaving another tab in front. It now finds the
+    /// tab by the client's tty.
+    @Test func focusRaisesAViewerItDidNotOpenByItsTTY() async throws {
+        let box = try TmuxSandbox()
+        _ = try await box.launcher.open([box.spec(1, "cat"), box.spec(2, "cat")], newWindow: false)
+        let client = try box.attachClient(session: "foreman-1")
+        defer { client.terminate() }
+        var tty = ""
+        try await box.eventually("the client attached") {
+            tty = try await box.tmux("list-clients", "-F", "#{client_tty}").trimmingCharacters(in: .whitespacesAndNewlines)
+            return !tty.isEmpty
+        }
+
+        try await box.launcher.focus(terminalId: "foreman-2")
+        #expect(try await box.tmux("list-clients", "-F", "#{client_session}") == "foreman-2\n", "the viewer switched")
+        #expect(await box.viewer.focusedTTYs == [tty])
+        #expect(await box.viewer.opened.isEmpty, "no second viewer tab")
+
+        try await box.launcher.focus(terminalId: "foreman-2")
+        #expect(await box.viewer.focusedTTYs == [tty, tty], "already showing it: just raised")
+
+        // No tab on that tty (another terminal app attached it): Ghostty still comes forward.
+        await box.viewer.forget(tty: tty)
+        try await box.launcher.focus(terminalId: "foreman-1")
+        #expect(await box.viewer.activations == 1)
+    }
+
     @Test func tabPerSessionOpensATabPerExecutedSession() async throws {
         let box = try TmuxSandbox(tabPerSession: true)
         _ = try await box.launcher.open([box.spec(1, "cat"), box.spec(2, "cat")], newWindow: true)
@@ -270,18 +322,27 @@ struct TmuxLogicTests {
 
     @Test func focusRaisesSwitchesOrOpens() {
         let clients = [
-            Client(name: "/dev/ttys001", session: "foreman-1", activity: 100),
-            Client(name: "/dev/ttys002", session: "foreman-2", activity: 200),
+            Client(name: "/dev/ttys001", session: "foreman-1", activity: 100, tty: "/dev/ttys001"),
+            Client(name: "/dev/ttys002", session: "foreman-2", activity: 200, tty: "/dev/ttys002"),
         ]
-        #expect(TmuxLauncher.focusAction(session: "foreman-1", clients: clients, tabPerSession: false) == .raise)
+        #expect(
+            TmuxLauncher.focusAction(session: "foreman-1", clients: clients, tabPerSession: false) == .raise(clients[0]))
         #expect(
             TmuxLauncher.focusAction(session: "foreman-3", clients: clients, tabPerSession: false)
-                == .switchClient("/dev/ttys002"), "the most recently used client follows the selection")
+                == .switchClient(clients[1]), "the most recently used client follows the selection")
         #expect(TmuxLauncher.focusAction(session: "foreman-3", clients: [], tabPerSession: false) == .openTab)
         #expect(
             TmuxLauncher.focusAction(session: "foreman-3", clients: clients, tabPerSession: true) == .openTab,
             "with a tab per session, another session's tab isn't taken over")
-        #expect(TmuxLauncher.focusAction(session: "foreman-2", clients: clients, tabPerSession: true) == .raise)
+        #expect(
+            TmuxLauncher.focusAction(session: "foreman-2", clients: clients, tabPerSession: true) == .raise(clients[1]))
+    }
+
+    @Test func parsesClients() {
+        let text = "/dev/ttys011\tforeman-19\t1796865443\t/dev/ttys011\nbad line\n"
+        #expect(TmuxLauncher.parseClients(text) == [
+            Client(name: "/dev/ttys011", session: "foreman-19", activity: 1_796_865_443, tty: "/dev/ttys011")
+        ])
     }
 
     @Test func parsesPanes() {
