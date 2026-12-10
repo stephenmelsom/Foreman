@@ -117,8 +117,10 @@ struct SettingsView: View {
             NotificationSettings(postsNotifications: configuration?.postNotifications ?? false)
         }
         .formStyle(.grouped)
+        // The grouped Form scrolls on its own, so give it a bounded, resizable height. Sizing the window to the
+        // whole Form (fixedSize) made it taller than the screen once the sections outgrew it, with no way to scroll.
         .frame(width: 520)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: 320, idealHeight: 640, maxHeight: .infinity)
     }
 }
 
