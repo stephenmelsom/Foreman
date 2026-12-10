@@ -157,12 +157,12 @@ struct FeatureRow: View {
                 HStack(spacing: 6) {
                     Text("#\(feature.key)")
                         .monospacedDigit()
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     if let projectName {
-                        Text(projectName)
+                        ProjectTag(id: feature.projectId, name: projectName)
                     }
                 }
-                .font(.caption)
-                .foregroundStyle(.secondary)
             }
             Spacer(minLength: 4)
             if feature.status == .review, feature.prUrl != nil {

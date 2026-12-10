@@ -38,8 +38,9 @@ struct MultiSelectionView: View {
                     HStack {
                         Text(feature.title)
                         Spacer()
-                        Text(names[feature.projectId] ?? "")
-                            .foregroundStyle(.secondary)
+                        if let name = names[feature.projectId] {
+                            ProjectTag(id: feature.projectId, name: name)
+                        }
                         StatusPill(status: feature.status)
                     }
                 }
