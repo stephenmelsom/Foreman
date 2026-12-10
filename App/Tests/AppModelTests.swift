@@ -51,6 +51,24 @@ final class TempModel {
 
 @MainActor
 @Suite struct AppModelTests {
+    @Test func projectTotalsSumTheRunsOfEachProjectsFeatures() throws {
+        let temp = try TempModel()
+        let a = try temp.addProject("a")
+        let b = try temp.addProject("b")
+        for tokens in [100, 20] {
+            let feature = try temp.store.createFeature(projectId: a, title: "f\(tokens)")
+            let run = try temp.store.addRun(
+                Run(featureId: feature.id!, sessionId: UUID().uuidString, workingDirectory: "/"))
+            try temp.store.setUsage(
+                runId: run.id!, RunUsage(outputTokens: tokens, responses: 1, duration: 60))
+        }
+        temp.model.reload()
+
+        #expect(temp.model.projectTotals[a]?.tokensOut == 120)
+        #expect(temp.model.projectTotals[a]?.duration == 120)
+        #expect(temp.model.projectTotals[b] == nil)
+    }
+
     @Test func sidebarCountsCoverReviewRunningAndOpenFeatures() throws {
         let temp = try TempModel()
         let model = temp.model

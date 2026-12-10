@@ -382,6 +382,14 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
     /// When the app first saw the run's terminal gone (`FeatureStore.endRun`). Nil while it is open, and for runs
     /// whose terminal never opened or that were superseded before their end was seen.
     public var endedAt: Date?
+    /// Tokens, cost and duration from the session's transcript. Nil: not read (yet), or there is no transcript.
+    public var usage: RunUsage?
+
+    /// Wall-clock seconds: from the transcript, else from start to end. Nil: neither is known.
+    public var duration: TimeInterval? {
+        if let usage, usage.responses > 0 { return usage.duration }
+        return endedAt.map { max(0, $0.timeIntervalSince(startedAt)) }
+    }
 
     public init(
         id: Int64? = nil,
@@ -394,7 +402,8 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
         effort: ClaudeEffort? = nil,
         subagents: SubagentPolicy? = nil,
         startedAt: Date = Date(),
-        endedAt: Date? = nil
+        endedAt: Date? = nil,
+        usage: RunUsage? = nil
     ) {
         self.id = id
         self.featureId = featureId
@@ -407,6 +416,7 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
         self.subagents = subagents
         self.startedAt = startedAt
         self.endedAt = endedAt
+        self.usage = usage
     }
 
     enum CodingKeys: String, CodingKey {
@@ -415,7 +425,7 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
         case sessionId = "session_id"
         case worktreeName = "worktree_name"
         case workingDirectory = "working_directory"
-        case model, effort, subagents
+        case model, effort, subagents, usage
         case ghosttyTerminalId = "ghostty_terminal_id"
         case startedAt = "started_at"
         case endedAt = "ended_at"

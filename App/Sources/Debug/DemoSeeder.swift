@@ -31,7 +31,10 @@
             try store.updateFeature(id: vcarve.id!, FeatureChange(status: .inProgress), author: "foreman")
             try store.addRun(Run(
                 featureId: vcarve.id!, sessionId: UUID().uuidString.lowercased(), worktreeName: vcarve.worktreeName,
-                workingDirectory: root + "/Whittle", ghosttyTerminalId: "demo-1", startedAt: Date().addingTimeInterval(-1800)))
+                workingDirectory: root + "/Whittle", ghosttyTerminalId: "demo-1", startedAt: Date().addingTimeInterval(-1800),
+                usage: RunUsage(
+                    inputTokens: 5_200, outputTokens: 48_000, cacheReadTokens: 2_900_000, cacheWriteTokens: 240_000,
+                    costUSD: 1.89, responses: 62, models: ["claude-sonnet-5-5"], duration: 1_740)))
             try store.addNote(featureId: vcarve.id!, author: "claude:3f9a1c2e", kind: .progress,
                 body: "Pocket clearing pass is wired in; writing the golden test next.")
             try store.addNote(featureId: vcarve.id!, author: "claude:3f9a1c2e", kind: .question,

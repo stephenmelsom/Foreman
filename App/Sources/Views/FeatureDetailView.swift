@@ -125,6 +125,9 @@ struct FeatureDetailView: View {
                     Text("Not executed yet.")
                         .foregroundStyle(.secondary)
                 } else {
+                    if detail.runs.count > 1 {
+                        UsageRow(title: "Total", totals: RunTotals(runs: detail.runs))
+                    }
                     ForEach(detail.runs, id: \.id) { run in
                         RunRow(run: run, isLive: isLive && run.id == detail.runs.last?.id)
                     }
@@ -443,6 +446,22 @@ private struct DefinitionOfDoneBox: View {
     }
 }
 
+/// A sum over several runs: "Total  1h 5m · 1.2M in · 34k out · ~$2.10".
+struct UsageRow: View {
+    let title: String
+    let totals: RunTotals
+
+    var body: some View {
+        if let summary = totals.summary {
+            LabeledContent(title) {
+                Text(totals.isPartial ? "\(summary) · partial" : summary)
+                    .monospacedDigit()
+            }
+            .help(totals.detail)
+        }
+    }
+}
+
 private struct RunRow: View {
     let run: Run
     let isLive: Bool
@@ -487,6 +506,14 @@ private struct RunRow: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             .help("The --model, --effort and subagent policy this session started with. Resume keeps them.")
+            let totals = RunTotals(runs: [run])
+            if let summary = totals.summary {
+                Label(totals.isPartial && !isLive ? "\(summary) · partial" : summary, systemImage: "gauge.with.needle")
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .help(totals.detail)
+            }
             if let worktree = run.worktreeName {
                 Label(worktree, systemImage: "arrow.triangle.branch")
                     .font(.caption)

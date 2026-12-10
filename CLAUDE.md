@@ -29,6 +29,10 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
       `--match-head-commit`. Merging is user-only: the app's Merge sheet calls `ExecutionCoordinator.prepareMerge` /
       `merge`; the MCP server has no merge tool, and must never get one. Its `gh` parsing is tested against
       `Tests/ForemanLaunchTests/Fixtures`.
+    - `TranscriptUsageReader` reads each run's tokens, cost and duration from Claude Code's transcripts
+      (`~/.claude/projects/*/<session id>.jsonl` plus `<session id>/subagents/`); `ExecutionCoordinator.refreshUsage`
+      stores them in `runs.usage`. `ModelPricing` holds the list prices: add new models there. It is off unless
+      `usageReader` is set, so tests never read the real transcripts.
     - `ExecutionCoordinator` is the app's single entry point for running features (and cleaning up their worktrees).
     - `WorktreeCleaner` (+ `WorktreeGit`) finds and removes closed features' `.claude/worktrees/<name>`, never forced.
       Tests use real worktrees of a temp repo (`TempRepo`), never the user's repos.
