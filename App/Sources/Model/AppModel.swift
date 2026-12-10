@@ -75,6 +75,8 @@ final class AppModel {
     private(set) var features: [Feature] = []
     private(set) var latestRuns: [Int64: Run] = [:]
     private(set) var lastNoteDates: [Int64: Date] = [:]
+    /// The questions still waiting for the user (`FeatureStore.openQuestions`).
+    private(set) var openQuestions: [Int64: Note] = [:]
     /// Notes and runs of the single selected feature.
     private(set) var selectedDetail: FeatureDetail?
     /// Advances every 30 s so "recent activity" dots expire.
@@ -210,6 +212,8 @@ final class AppModel {
             if features != self.features { self.features = features }
             if runs != latestRuns { latestRuns = runs }
             if notes != lastNoteDates { lastNoteDates = notes }
+            let questions = try store.openQuestions()
+            if questions != openQuestions { openQuestions = questions }
             notifications?.featuresChanged(
                 features, projectNames: projectNames,
                 statusAuthor: { [store] id in try? store.notes(featureId: id).last { $0.kind == .status }?.author })
@@ -261,6 +265,11 @@ final class AppModel {
             searchText = ""
         }
         featureSelection = [featureId]
+        showMainWindow()
+    }
+
+    /// Brings Foreman forward, reopening the main window if it was closed.
+    func showMainWindow() {
         NSApp?.activate()
         openMainWindow?()
     }
@@ -553,8 +562,9 @@ final class AppModel {
         run { try await $0.resume(featureId: featureId) }
     }
 
-    func focus(featureId: Int64) {
-        run { try await $0.focus(featureId: featureId) }
+    /// `onFailure` runs after the error is set: the menu bar uses it to show the window the alert appears in.
+    func focus(featureId: Int64, onFailure: (@MainActor () -> Void)? = nil) {
+        run(onFailure: onFailure) { try await $0.focus(featureId: featureId) }
     }
 
     /// Whether the feature's latest session runs in tmux, so its screen can be previewed (and Focus works on it
@@ -707,13 +717,17 @@ final class AppModel {
     }
 
     /// Runs a coordinator action, shows its error, and reloads afterwards.
-    private func run(_ action: @escaping @MainActor (ExecutionCoordinator) async throws -> Void) {
+    private func run(
+        onFailure: (@MainActor () -> Void)? = nil,
+        _ action: @escaping @MainActor (ExecutionCoordinator) async throws -> Void
+    ) {
         let coordinator = coordinator
         Task { [weak self] in
             do {
                 try await action(coordinator)
             } catch {
                 self?.errorMessage = error.localizedDescription
+                onFailure?()
             }
             self?.reload()
         }

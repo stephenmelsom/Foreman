@@ -16,6 +16,26 @@ final class TempStore {
 }
 
 @Suite struct FeatureStoreTests {
+    @Test func openQuestionsAreThoseNoUserNoteFollowed() throws {
+        let temp = try TempStore()
+        let store = temp.store
+        let project = try store.addProject(Project(name: "p", repoPath: temp.dir.path + "/repo"))
+        let asking = try store.createFeature(projectId: project.id!, title: "asking", status: .inProgress).id!
+        let answered = try store.createFeature(projectId: project.id!, title: "answered", status: .inProgress).id!
+        let closed = try store.createFeature(projectId: project.id!, title: "closed", status: .done).id!
+        try store.addNote(featureId: asking, author: "claude", kind: .question, body: "first")
+        try store.addNote(featureId: asking, author: "claude", kind: .question, body: "second")
+        try store.addNote(featureId: asking, author: "claude", kind: .progress, body: "carrying on")
+        try store.addNote(featureId: answered, author: "claude", kind: .question, body: "which?")
+        try store.addNote(featureId: answered, author: "user", body: "this")
+        try store.addNote(featureId: closed, author: "claude", kind: .question, body: "too late")
+
+        #expect(try store.openQuestions().mapValues(\.body) == [asking: "second"])
+
+        try store.addNote(featureId: answered, author: "claude", kind: .question, body: "and now?")
+        #expect(try store.openQuestions()[answered]?.body == "and now?")
+    }
+
     @Test func projectCRUDAndNormalisedPaths() throws {
         let temp = try TempStore()
         let store = temp.store
