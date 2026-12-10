@@ -89,7 +89,7 @@ public final class ExecutionCoordinator {
     /// Merges PRs for the app. Nil: merging is unavailable (`MergeError.unavailable`).
     public let merger: (any PRMerger)?
     /// Features whose PR waits on GitHub after a merge from the app (auto-merge, a merge queue, a merge GitHub hasn't
-    /// reported yet), checked every `runBackgroundRefresh(merges:)`. In memory only; the merge confirmation reads the
+    /// reported yet), checked every `refreshIntervals().merges`. In memory only; the merge confirmation reads the
     /// truth again.
     public private(set) var pendingMerges: [Int64: PendingMerge] = [:]
     /// Features whose merge is running.
@@ -107,6 +107,13 @@ public final class ExecutionCoordinator {
     /// The agent types found for a repo (`AgentCatalog.discover`), read at every start and resume, so a
     /// `SubagentPolicy.only` denies those it doesn't list. None by default; the app reads the real ones.
     public var discoverAgents: @MainActor (_ repoPath: String) -> [String] = { _ in [] }
+    /// How often `runBackgroundRefresh` runs each loop, read at every tick, so a change applies within
+    /// `refreshTick` without restarting the refresh. The defaults unless the app reads Settings ▸ Polling.
+    public var refreshIntervals: @MainActor () -> RefreshIntervals = { .defaults }
+    /// How often a waiting loop checks its interval and `refreshNow` requests.
+    @ObservationIgnored var refreshTick: Duration = .seconds(1)
+    /// Loops `refreshNow` asked to run at their next tick.
+    @ObservationIgnored private var wakeRequests: Set<RefreshLoop> = []
     /// Live terminal ids the launcher reported at the last `refreshLiveness()` (plus the ones opened since).
     public private(set) var liveTerminalIds: Set<String> = []
     /// How ended terminals exited, where the launcher knows (tmux), as of the last `refreshLiveness()`.
@@ -1021,29 +1028,41 @@ public final class ExecutionCoordinator {
         }
     }
 
-    /// Runs `refreshLiveness` every `liveness`, `refreshPRStates` every `prs` and `refreshPendingMerges` every
-    /// `merges`, until the task is cancelled. The loops are independent child tasks, so a slow `gh` never delays
-    /// liveness or the queue.
-    public func runBackgroundRefresh(
-        liveness: Duration = .seconds(3), prs: Duration = .seconds(300), merges: Duration = .seconds(20),
-        usage: Duration = .seconds(15)
-    ) async {
+    /// Runs `refreshLiveness`, `refreshPRStates`, `refreshPendingMerges` and `refreshUsage`, each every
+    /// `refreshIntervals()` of its loop, until the task is cancelled. The loops are independent child tasks, so a slow
+    /// `gh` never delays liveness or the queue.
+    public func runBackgroundRefresh() async {
         await withDiscardingTaskGroup { group in
-            group.addTask { await self.repeatEvery(liveness) { await $0.refreshLiveness() } }
-            group.addTask { await self.repeatEvery(prs) { await $0.refreshPRStates() } }
-            group.addTask { await self.repeatEvery(merges) { await $0.refreshPendingMerges() } }
-            group.addTask { await self.repeatEvery(usage) { await $0.refreshUsage() } }
+            group.addTask { await self.repeatEvery(.liveness) { await $0.refreshLiveness() } }
+            group.addTask { await self.repeatEvery(.prs) { await $0.refreshPRStates() } }
+            group.addTask { await self.repeatEvery(.merges) { await $0.refreshPendingMerges() } }
+            group.addTask { await self.repeatEvery(.usage) { await $0.refreshUsage() } }
         }
     }
 
-    /// Runs `body`, then sleeps `interval`, until the task is cancelled.
-    private func repeatEvery(_ interval: Duration, _ body: (ExecutionCoordinator) async -> Void) async {
+    /// Asks `runBackgroundRefresh` to run `loop` at its next tick, then wait a full interval again. Going through the
+    /// loop, rather than calling its refresh here, means a refresh never runs twice at once. Does nothing without a
+    /// running `runBackgroundRefresh`.
+    public func refreshNow(_ loop: RefreshLoop) {
+        wakeRequests.insert(loop)
+    }
+
+    /// Runs `body`, then waits `refreshIntervals()[loop]` (or until `refreshNow(loop)`), until the task is cancelled.
+    /// The wait is in `refreshTick` steps, so a changed interval counts from the last run straight away.
+    private func repeatEvery(_ loop: RefreshLoop, _ body: (ExecutionCoordinator) async -> Void) async {
+        let clock = ContinuousClock()
         while !Task.isCancelled {
+            wakeRequests.remove(loop)
             await body(self)
-            do {
-                try await Task.sleep(for: interval)
-            } catch {
-                return
+            let ranAt = clock.now
+            while wakeRequests.remove(loop) == nil {
+                let remaining = refreshIntervals()[loop] - (clock.now - ranAt)
+                if remaining <= .zero { break }
+                do {
+                    try await Task.sleep(for: min(remaining, refreshTick))
+                } catch {
+                    return
+                }
             }
         }
     }

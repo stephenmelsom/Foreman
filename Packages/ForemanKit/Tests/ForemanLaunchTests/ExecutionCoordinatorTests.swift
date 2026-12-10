@@ -227,12 +227,81 @@ import ForemanStore
         let ids = try (1...2).map { try store.createFeature(projectId: p.id!, title: "F\($0)", status: .ready).id! }
         try await coordinator.execute(try coordinator.plan(featureIds: ids))
         await launcher.close("term-1")
-        let task = Task { await coordinator.runBackgroundRefresh(liveness: .milliseconds(10), prs: .seconds(60)) }
+        pollEvery(liveness: .milliseconds(10), prs: .seconds(60))
+        let task = Task { await coordinator.runBackgroundRefresh() }
         for _ in 0..<200 where !coordinator.queue.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         task.cancel()
         await task.value
         #expect(coordinator.queue.isEmpty)
         #expect(coordinator.isLive(featureId: ids[1]))
+    }
+
+    /// Polls at these intervals (merges and usage hourly), checking them every 5 ms.
+    func pollEvery(
+        liveness: Duration = .seconds(3600), prs: Duration = .seconds(3600), merges: Duration = .seconds(3600),
+        usage: Duration = .seconds(3600)
+    ) {
+        coordinator.refreshTick = .milliseconds(5)
+        coordinator.refreshIntervals = { RefreshIntervals(liveness: liveness, prs: prs, merges: merges, usage: usage) }
+    }
+
+    func reviewFeature() throws -> Int64 {
+        let p = try project("Alpha")
+        let id = try store.createFeature(projectId: p.id!, title: "R", status: .inProgress).id!
+        try store.updateFeature(id: id, FeatureChange(status: .review, prUrl: "https://x/pull/1"), author: "claude")
+        return id
+    }
+
+    @Test func backgroundRefreshReadsChangedIntervalsWithoutRestarting() async throws {
+        _ = try reviewFeature()
+        var prInterval = Duration.seconds(3600)
+        coordinator.refreshTick = .milliseconds(5)
+        coordinator.refreshIntervals = {
+            RefreshIntervals(liveness: .seconds(3600), prs: prInterval, merges: .seconds(3600), usage: .seconds(3600))
+        }
+        let task = Task { await coordinator.runBackgroundRefresh() }
+        try await waitUntil { await prs.asked.count == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await prs.asked.count == 1)
+
+        // Shortened mid-wait: the running loop picks it up, counting from its last run.
+        prInterval = .milliseconds(10)
+        try await waitUntil { await prs.asked.count >= 3 }
+
+        prInterval = .seconds(3600)
+        let settled = await prs.asked.count
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await prs.asked.count <= settled + 1)
+        task.cancel()
+        await task.value
+    }
+
+    @Test func refreshNowRunsALoopOnceAtItsNextTick() async throws {
+        _ = try reviewFeature()
+        pollEvery()
+        let task = Task { await coordinator.runBackgroundRefresh() }
+        try await waitUntil { await prs.asked.count == 1 }
+
+        coordinator.refreshNow(.prs)
+        try await waitUntil { await prs.asked.count == 2 }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await prs.asked.count == 2)
+        task.cancel()
+        await task.value
+    }
+
+    @Test func refreshIntervalsClampToTheirRanges() {
+        #expect(RefreshIntervals.defaults.clamped() == .defaults)
+        let low = RefreshIntervals(liveness: .zero, prs: .seconds(1), merges: .seconds(1), usage: .milliseconds(1))
+        #expect(
+            low.clamped()
+                == RefreshIntervals(liveness: .seconds(1), prs: .seconds(60), merges: .seconds(5), usage: .seconds(5)))
+        let high = RefreshIntervals(
+            liveness: .seconds(1_000), prs: .seconds(100_000), merges: .seconds(1_000), usage: .seconds(100_000))
+        #expect(
+            high.clamped()
+                == RefreshIntervals(
+                    liveness: .seconds(60), prs: .seconds(3600), merges: .seconds(300), usage: .seconds(600)))
     }
 
     // MARK: - Review fixes
@@ -430,7 +499,8 @@ import ForemanStore
         try await coordinator.execute(try coordinator.plan(featureIds: ids))
         await prs.setWhileAsking { _ in try await Task.sleep(for: .seconds(60)) }
 
-        let task = Task { await coordinator.runBackgroundRefresh(liveness: .milliseconds(10), prs: .milliseconds(10)) }
+        pollEvery(liveness: .milliseconds(10), prs: .milliseconds(10))
+        let task = Task { await coordinator.runBackgroundRefresh() }
         try await waitUntil { await prs.asked.count == 1 }
         await launcher.close("term-1")
         // The queue empties as the launch begins; the feature is live once it returns.
