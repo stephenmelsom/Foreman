@@ -2,7 +2,7 @@ import ForemanLaunch
 import ForemanStore
 import Foundation
 
-/// Finds the status and PR changes worth a notification by comparing each feature with the state it last saw.
+/// Finds the status and PR changes (state, checks, review decision) worth a notification by comparing each feature with the state it last saw.
 ///
 /// The last-seen state is kept in `UserDefaults` (one entry per database), so a change is reported once even across
 /// relaunches: a change made while the app was closed is reported at the next launch, and nothing already seen is
@@ -12,12 +12,19 @@ struct FeatureStateTracker {
     struct State: Codable, Equatable {
         var status: FeatureStatus
         var prState: PRState?
+        var prChecks: PRCheckState?
+        var prReviewDecision: PRReviewDecision?
+        /// Nil in state saved before checks and reviews were tracked: its nil `prChecks` and `prReviewDecision` mean
+        /// "not recorded", so what the PR shows at the first look isn't announced as new.
+        var signalsRecorded: Bool?
     }
 
     enum Change: Equatable {
         case reachedReview(Int64)
         case merged(Int64)
         case prClosed(Int64)
+        case checksFailing(Int64)
+        case changesRequested(Int64)
     }
 
     let defaults: UserDefaults
@@ -41,7 +48,9 @@ struct FeatureStateTracker {
         var current: [Int64: State] = [:]
         for feature in features {
             guard let id = feature.id else { continue }
-            current[id] = State(status: feature.status, prState: feature.prState)
+            current[id] = State(
+                status: feature.status, prState: feature.prState, prChecks: feature.prChecks,
+                prReviewDecision: feature.prReviewDecision, signalsRecorded: true)
         }
         defer { save(current) }
         guard let previous = states else { return [] }
@@ -51,6 +60,12 @@ struct FeatureStateTracker {
             if new.status == .review, old.status != .review { out.append(.reachedReview(id)) }
             if new.prState == .merged, old.prState != .merged { out.append(.merged(id)) }
             if new.prState == .closed, old.prState != .closed { out.append(.prClosed(id)) }
+            // Only an open PR needs attention: a merged or closed one has nothing left to fix.
+            guard old.signalsRecorded == true, new.prState == .open else { continue }
+            if new.prChecks == .failing, old.prChecks != .failing { out.append(.checksFailing(id)) }
+            if new.prReviewDecision == .changesRequested, old.prReviewDecision != .changesRequested {
+                out.append(.changesRequested(id))
+            }
         }
         return out
     }
@@ -96,6 +111,12 @@ final class NotificationController {
             case .prClosed(let id):
                 guard let feature = byId[id] else { continue }
                 post(.prClosed, feature, projectNames, body: "\(Self.label(feature)) was closed without merging.")
+            case .checksFailing(let id):
+                guard let feature = byId[id] else { continue }
+                post(.checksFailing, feature, projectNames, body: "\(Self.label(feature)) has failing CI checks.")
+            case .changesRequested(let id):
+                guard let feature = byId[id] else { continue }
+                post(.changesRequested, feature, projectNames, body: "A reviewer requested changes on \(Self.label(feature)).")
             }
         }
     }
