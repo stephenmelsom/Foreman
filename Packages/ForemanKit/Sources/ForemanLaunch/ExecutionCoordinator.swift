@@ -115,6 +115,8 @@ public final class ExecutionCoordinator {
     public private(set) var livenessKnown = false
     /// Whether Claude Code trusts a repo (`ClaudeTrust.isTrusted`); replaceable for tests.
     public var trustCheck: @Sendable (String) -> Bool = { ClaudeTrust.isTrusted($0) }
+    /// Reads runs' tokens, cost and duration from Claude Code's transcripts. Nil (the default): they aren't read.
+    @ObservationIgnored public var usageReader: TranscriptUsageReader?
     /// Finds and removes closed features' worktrees; replaceable for tests.
     @ObservationIgnored public var worktreeCleaner = WorktreeCleaner()
     /// Features whose PR merged while a session of theirs was open (or Ghostty couldn't be asked), in a project that
@@ -431,6 +433,21 @@ public final class ExecutionCoordinator {
     }
 
     // MARK: - Refresh
+
+    /// Reads the transcripts that changed since the last time and stores what each run used. The files are read off
+    /// the main actor, outside any database transaction.
+    public func refreshUsage() async {
+        guard let usageReader else { return }
+        do {
+            let runs = try store.allRuns()
+            let updates = await Task.detached(priority: .utility) { usageReader.updates(for: runs) }.value
+            for (runId, usage) in updates.sorted(by: { $0.key < $1.key }) {
+                try store.setUsage(runId: runId, usage)
+            }
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
 
     /// Asks the launcher which of the latest runs' terminals are live, then starts queued features whose project has
     /// a free slot. A slot frees when a session ends (its tab closes, or its claude exits) or its feature reaches
@@ -892,12 +909,14 @@ public final class ExecutionCoordinator {
     /// `merges`, until the task is cancelled. The loops are independent child tasks, so a slow `gh` never delays
     /// liveness or the queue.
     public func runBackgroundRefresh(
-        liveness: Duration = .seconds(3), prs: Duration = .seconds(300), merges: Duration = .seconds(20)
+        liveness: Duration = .seconds(3), prs: Duration = .seconds(300), merges: Duration = .seconds(20),
+        usage: Duration = .seconds(15)
     ) async {
         await withDiscardingTaskGroup { group in
             group.addTask { await self.repeatEvery(liveness) { await $0.refreshLiveness() } }
             group.addTask { await self.repeatEvery(prs) { await $0.refreshPRStates() } }
             group.addTask { await self.repeatEvery(merges) { await $0.refreshPendingMerges() } }
+            group.addTask { await self.repeatEvery(usage) { await $0.refreshUsage() } }
         }
     }
 

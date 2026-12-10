@@ -55,8 +55,13 @@ struct FeatureListView: View {
         }
         .searchable(text: $model.searchText, prompt: "Search features")
         .safeAreaInset(edge: .top, spacing: 0) {
-            if let error = model.bannerError {
-                ErrorBanner(message: error) { model.dismissBannerError() }
+            VStack(spacing: 0) {
+                if let error = model.bannerError {
+                    ErrorBanner(message: error) { model.dismissBannerError() }
+                }
+                if case .project(let id) = model.sidebarSelection, let totals = model.projectTotals[id] {
+                    ProjectTotalsBar(totals: totals)
+                }
             }
         }
         .navigationTitle(title)
@@ -88,6 +93,22 @@ struct FeatureListView: View {
         case .reviewQueue: "Review Queue"
         case .running: "Running"
         case .project(let id): model.project(id: id)?.name ?? "Project"
+        }
+    }
+}
+
+/// What all of a project's runs used.
+private struct ProjectTotalsBar: View {
+    let totals: RunTotals
+
+    var body: some View {
+        if totals.summary != nil {
+            UsageRow(title: "All \(totals.runs) \(totals.runs == 1 ? "run" : "runs")", totals: totals)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.bar)
         }
     }
 }

@@ -77,6 +77,8 @@ final class AppModel {
     private(set) var lastNoteDates: [Int64: Date] = [:]
     /// The questions still waiting for the user (`FeatureStore.openQuestions`).
     private(set) var openQuestions: [Int64: Note] = [:]
+    /// Every run summed per project, for projects that have any.
+    private(set) var projectTotals: [Int64: RunTotals] = [:]
     /// Notes and runs of the single selected feature.
     private(set) var selectedDetail: FeatureDetail?
     /// Advances every 30 s so "recent activity" dots expire.
@@ -136,6 +138,8 @@ final class AppModel {
         } else {
             notifications = nil
         }
+        // Demo and test data has no transcripts; never read the real ones for it.
+        if !configuration.useFakes, configuration.readsUserDefaults { coordinator.usageReader = .standard() }
         if configuration.simulateLiveness { simulatedLiveIds = [] }
         reload()
         notifications?.notifier.onOpen = { [weak self] id in self?.reveal(featureId: id) }
@@ -208,6 +212,10 @@ final class AppModel {
             let features = try store.features()
             let runs = try store.latestRuns()
             let notes = try store.lastNoteDates()
+            let projectOfFeature = Dictionary(uniqueKeysWithValues: features.map { ($0.key, $0.projectId) })
+            let totals = Dictionary(grouping: try store.allRuns()) { projectOfFeature[$0.featureId] ?? -1 }
+                .mapValues { RunTotals(runs: $0) }
+            if totals != projectTotals { projectTotals = totals }
             if projects != self.projects { self.projects = projects }
             if features != self.features { self.features = features }
             if runs != latestRuns { latestRuns = runs }

@@ -149,6 +149,11 @@ public final class FeatureStore: Sendable {
                 t.add(column: "main_agent", .text)
             }
         }
+        migrator.registerMigration("v8-run-usage") { db in
+            try db.alter(table: "runs") { t in
+                t.add(column: "usage", .text)
+            }
+        }
         return migrator
     }
 
@@ -369,6 +374,19 @@ public final class FeatureStore: Sendable {
         var out: [Int64: Run] = [:]
         for run in all { out[run.featureId] = run }
         return out
+    }
+
+    /// Every run of every feature, oldest first.
+    public func allRuns() throws -> [Run] {
+        try dbPool.read { db in try Run.order(Column("started_at"), Column("id")).fetchAll(db) }
+    }
+
+    /// Stores what run `runId` used. Touches no other column.
+    public func setUsage(runId: Int64, _ usage: RunUsage) throws {
+        let json = String(decoding: try JSONEncoder().encode(usage), as: UTF8.self)
+        try dbPool.write { db in
+            try db.execute(sql: "UPDATE runs SET usage = ? WHERE id = ?", arguments: [json, runId])
+        }
     }
 
     @discardableResult
