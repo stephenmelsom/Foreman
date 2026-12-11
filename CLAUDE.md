@@ -116,3 +116,6 @@ xcodegen generate && xcodebuild -project Foreman.xcodeproj -scheme Foreman -dest
 open .build/xcode-main/Build/Products/Debug/Foreman.app
 scripts/install.sh   # Release build → /Applications, embeds foreman-mcp in Contents/Helpers, installs the plugin
 ```
+`install.sh` signs with a stable identity when it can (`$FOREMAN_SIGN_IDENTITY`, else the local self-signed
+`Melsom Local Code Signing` if the keychain has it, else ad-hoc). macOS ties privacy grants to Foreman's signature, and
+every session Foreman starts runs under Foreman, so an ad-hoc install would reset them for every project.
