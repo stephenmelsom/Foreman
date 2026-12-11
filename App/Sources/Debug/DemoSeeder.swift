@@ -55,13 +55,14 @@
                 featureId: tabs.id!, sessionId: UUID().uuidString.lowercased(), worktreeName: tabs.worktreeName,
                 workingDirectory: root + "/Whittle", startedAt: Date().addingTimeInterval(-7200)))
 
+            // Whittle enforces its workflow steps: demo features skip them (enforceContract: false) to reach review.
             let dxf = try store.createFeature(
                 projectId: whittle, title: "DXF spline import", status: .ready)
             try store.updateFeature(
                 id: dxf.id!, FeatureChange(status: .review, branch: "feat-\(dxf.id!)-dxf-spline-import",
                     prUrl: "https://github.com/example/whittle/pull/61", prState: .open,
                     prSignals: PRSignals(checks: .failing, reviewDecision: .changesRequested)),
-                author: "claude:a1b2c3d4")
+                author: "claude:a1b2c3d4", enforceContract: false)
 
             let nesting = try store.createFeature(
                 projectId: whittle, title: "Nest parts on the sheet", status: .ready)
@@ -69,7 +70,7 @@
                 id: nesting.id!, FeatureChange(status: .review, branch: "feat-\(nesting.id!)-nest-parts-on-the-sheet",
                     prUrl: "https://github.com/example/whittle/pull/63", prState: .open,
                     prSignals: PRSignals(checks: .passing, conflicting: true)),
-                author: "claude:5e6f7a8b")
+                author: "claude:5e6f7a8b", enforceContract: false)
 
             try store.createFeature(projectId: whittle, title: "Arc fitting in the post", status: .idea)
             try store.createFeature(projectId: whittle, title: "Tool library import from Vectric", status: .idea, priority: 1)
@@ -80,7 +81,11 @@
                 featureId: mcp.id!, sessionId: UUID().uuidString.lowercased(), worktreeName: mcp.worktreeName,
                 workingDirectory: root + "/Foreman", startedAt: Date().addingTimeInterval(-600)))
             try store.addNote(featureId: mcp.id!, author: "claude:77e0aa10", kind: .progress, body: "Tool schema done.")
-            try store.createFeature(projectId: foreman, title: "Bulk Execute sheet", status: .ready)
+            let bulk = try store.createFeature(projectId: foreman, title: "Bulk Execute sheet", status: .ready)
+            // A chain: the menu bar waits on the bulk sheet, which waits on the MCP tool.
+            try store.addDependency(featureId: bulk.id!, blockedBy: mcp.id!, author: "user")
+            try store.createFeature(
+                projectId: foreman, title: "Menu bar summary", status: .ready, blockedBy: [bulk.id!])
             let shipped = try store.createFeature(projectId: foreman, title: "SQLite store", status: .review)
             try store.updateFeature(id: shipped.id!, FeatureChange(status: .done, branch: "feat-1-sqlite-store"), author: "user")
 

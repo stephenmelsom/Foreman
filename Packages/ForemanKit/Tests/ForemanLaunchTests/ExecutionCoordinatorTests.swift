@@ -398,6 +398,56 @@ import ForemanStore
         #expect(await launcher.openCalls.count == 1)
     }
 
+    /// A bulk Execute of a chain: the dependent waits in the queue, holding no slot, through its blocker's review, and
+    /// starts on the first drain after the blocker is done.
+    @Test func aQueuedDependentStartsOnceItsBlockerIsDone() async throws {
+        let p = try project("Alpha", cap: 2)
+        let schema = try store.createFeature(projectId: p.id!, title: "Schema", status: .ready).id!
+        let api = try store.createFeature(projectId: p.id!, title: "API", status: .ready, blockedBy: [schema]).id!
+        let other = try store.createFeature(projectId: p.id!, title: "Other", status: .ready).id!
+        let log = recordEvents()
+
+        let plan = try coordinator.plan(featureIds: [api, schema, other])
+        #expect(plan.toStart.map(\.id) == [schema, other])
+        #expect(plan.waitingOn == [api: [schema]])
+        try await coordinator.execute(plan)
+        #expect(coordinator.queue == [api])
+
+        // Other's session ends: a slot is free, but API still waits.
+        await launcher.close("term-2")
+        await coordinator.refreshLiveness()
+        #expect(coordinator.queue == [api])
+        try store.updateFeature(id: schema, FeatureChange(status: .review, prUrl: "https://x/pull/1"), author: "claude")
+        await coordinator.refreshLiveness()
+        #expect(coordinator.queue == [api], "review doesn't clear a blocker")
+        #expect(try store.runs(featureId: api).isEmpty)
+
+        try store.updateFeature(id: schema, FeatureChange(status: .done), author: "foreman", enforceContract: false)
+        await coordinator.refreshLiveness()
+        #expect(coordinator.queue.isEmpty)
+        #expect(try store.runs(featureId: api).count == 1)
+        #expect(try store.feature(id: api)?.status == .inProgress)
+        #expect(log.events.contains(.queuedFeatureStarted(featureId: api)))
+    }
+
+    @Test func aDroppedBlockerTakesItsDependentOutOfTheQueue() async throws {
+        let p = try project("Alpha")
+        let blocker = try store.createFeature(projectId: p.id!, title: "Blocker", status: .ready).id!
+        let dependent = try store.createFeature(
+            projectId: p.id!, title: "Dependent", status: .ready, blockedBy: [blocker]).id!
+        let log = recordEvents()
+        try await coordinator.execute(try coordinator.plan(featureIds: [dependent]))
+        #expect(coordinator.queue == [dependent])
+
+        try store.updateFeature(id: blocker, FeatureChange(status: .dropped), author: "user")
+        await coordinator.refreshLiveness()
+        #expect(coordinator.queue.isEmpty)
+        #expect(try store.runs(featureId: dependent).isEmpty)
+        #expect(log.events == [
+            .launchFailed(featureId: dependent, reason: "It is blocked by #\(blocker), which was dropped.")
+        ])
+    }
+
     /// Finding 8: single Execute refuses live, starting and closed features; a double click starts once.
     @Test func singleExecuteGuards() async throws {
         let p = try project("Alpha", cap: 1)

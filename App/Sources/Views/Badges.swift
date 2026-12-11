@@ -51,6 +51,7 @@ struct TagBadge: View {
     static let live = TagBadge(title: "Live", systemImage: "terminal", color: Theme.live)
     static let queued = TagBadge(title: "Queued", systemImage: "clock", color: Theme.queued)
     static let stalled = TagBadge(title: "Stalled", systemImage: "exclamationmark.triangle", color: Theme.stalled)
+    static let blocked = TagBadge(title: "Blocked", systemImage: "link", color: Theme.blocked)
 
     /// A PR waiting on GitHub after a merge from the app: "Auto-merge", "Queued" or "Merging".
     static func pendingMerge(_ pending: PendingMerge) -> some View {

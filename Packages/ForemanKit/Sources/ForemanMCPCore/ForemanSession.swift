@@ -119,15 +119,21 @@ public final class ForemanSession: Sendable {
         }
         let projectNames = Dictionary(
             uniqueKeysWithValues: try store.projects().compactMap { p in p.id.map { ($0, p.name) } })
-        let features = try store.features(projectId: project?.id, statuses: statuses)
+        let unblocked = try args.bool("unblocked") ?? false
+        let graph = try store.dependencyGraph()
+        var features = try store.features(projectId: project?.id, statuses: statuses)
+        if unblocked { features = features.filter { !graph.isBlocked($0.id ?? 0) } }
         let rows = features.map { f in
-            FeatureRow(
+            let blockers = graph.openBlockers(of: f.id ?? 0) + graph.droppedBlockers(of: f.id ?? 0)
+            return FeatureRow(
                 id: f.id ?? 0, title: f.title, status: f.status.rawValue, priority: f.priority,
-                project: projectNames[f.projectId] ?? "#\(f.projectId)", branch: f.branch, prUrl: f.prUrl)
+                project: projectNames[f.projectId] ?? "#\(f.projectId)", branch: f.branch, prUrl: f.prUrl,
+                blockedBy: blockers.isEmpty ? nil : blockers.sorted())
         }
         let scope = project.map { "project \($0.name)" } ?? "all projects"
-        if rows.isEmpty { return "No features in \(scope)." }
-        return "Features in \(scope):\n" + (try JSONOutput.lines(rows))
+        let what = unblocked ? "unblocked features" : "features"
+        if rows.isEmpty { return "No \(what) in \(scope)." }
+        return (unblocked ? "Unblocked features" : "Features") + " in \(scope):\n" + (try JSONOutput.lines(rows))
     }
 
     private func getFeature(_ args: Arguments) throws -> String {
@@ -155,7 +161,7 @@ public final class ForemanSession: Sendable {
             projectId: project.id!, title: title, body: try args.string("body") ?? "",
             acceptance: try args.string("acceptance") ?? "", status: status,
             priority: Int(try args.int("priority") ?? 0), model: try args.string("model"),
-            effort: try args.effort("effort") ?? nil, createdBy: "claude")
+            effort: try args.effort("effort") ?? nil, blockedBy: try args.ids("blocked_by") ?? [], createdBy: "claude")
         return "Created feature #\(feature.id ?? 0) in \(project.name):\n" + (try JSONOutput.pretty(feature))
     }
 
@@ -174,15 +180,26 @@ public final class ForemanSession: Sendable {
         }
         let note = try args.string("note")?.trimmingCharacters(in: .whitespacesAndNewlines)
         change.statusNote = note
-        guard change != FeatureChange(statusNote: note) || !(note ?? "").isEmpty else {
+        let addBlockers = try args.ids("add_blocked_by") ?? []
+        let removeBlockers = try args.ids("remove_blocked_by") ?? []
+        let changesFields = change != FeatureChange(statusNote: note) || !(note ?? "").isEmpty
+        guard changesFields || !addBlockers.isEmpty || !removeBlockers.isEmpty else {
             throw ToolError(
-                "Nothing to update: pass at least one of status, title, body, acceptance, priority, branch, pr_url, model, effort or note.")
+                "Nothing to update: pass at least one of status, title, body, acceptance, priority, branch, pr_url, model, effort, note, add_blocked_by or remove_blocked_by.")
         }
         guard let before = try store.feature(id: id) else { throw StoreError.noSuchFeature(id) }
+        // Dependencies first: adding or removing one twice changes nothing, so a call retried after a refused status
+        // change is harmless.
+        for blocker in removeBlockers { try store.removeDependency(featureId: id, blockedBy: blocker, author: author) }
+        for blocker in addBlockers { try store.addDependency(featureId: id, blockedBy: blocker, author: author) }
         // With no status change the store keeps `statusNote` as a plain note.
-        let after = try store.updateFeature(id: id, change, author: author, enforceContract: true)
+        let after = changesFields ? try store.updateFeature(id: id, change, author: author, enforceContract: true) : before
         var summary = "Updated feature #\(id)"
         if after.status != before.status { summary += " (\(before.status.rawValue) → \(after.status.rawValue))" }
+        if !addBlockers.isEmpty || !removeBlockers.isEmpty {
+            let blockers = try store.dependencyGraph().blockers(of: id)
+            summary += blockers.isEmpty ? ". Blocked by nothing" : ". Blocked by \(BlockerList.text(blockers))"
+        }
         return summary + ":\n" + (try JSONOutput.pretty(after))
     }
 
@@ -358,10 +375,13 @@ struct FeatureRow: Encodable {
     let project: String
     let branch: String?
     let prUrl: String?
+    /// Blockers that aren't done (open or dropped). Nil (omitted) when there are none.
+    let blockedBy: [Int64]?
 
     enum CodingKeys: String, CodingKey {
         case id, title, status, priority, project, branch
         case prUrl = "pr_url"
+        case blockedBy = "blocked_by"
     }
 }
 
@@ -388,6 +408,10 @@ struct FeatureDetailOutput: Encodable {
     let workflowSteps: String?
     let notes: [Note]
     let runs: [Run]
+    /// The features this one waits on (omitted when none). It can start once all are done.
+    let blockedBy: [FeatureRef]?
+    /// The features waiting on this one (omitted when none).
+    let blocks: [FeatureRef]?
 
     init(_ detail: FeatureDetail) {
         feature = detail.feature
@@ -399,13 +423,21 @@ struct FeatureDetailOutput: Encodable {
         workflowSteps = Workflow.markdown(detail.workflow, enforced: detail.contract.enforceSteps)
         notes = detail.notes
         runs = detail.runs
+        blockedBy = detail.blockedBy.isEmpty ? nil : detail.blockedBy
+        blocks = detail.blocks.isEmpty ? nil : detail.blocks
     }
 
     enum CodingKeys: String, CodingKey {
-        case feature, project, notes, runs
+        case feature, project, notes, runs, blocks
+        case blockedBy = "blocked_by"
         case doneContract = "done_contract"
         case workflowSteps = "workflow_steps"
     }
+}
+
+enum BlockerList {
+    /// `#3, #4`.
+    static func text(_ ids: [Int64]) -> String { ids.map { "#\($0)" }.joined(separator: ", ") }
 }
 
 enum JSONOutput {

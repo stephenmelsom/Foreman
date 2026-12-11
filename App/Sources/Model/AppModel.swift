@@ -32,6 +32,13 @@ struct ContractOverride: Identifiable, Equatable {
     }
 }
 
+/// A single Execute of a feature whose blockers aren't all done, waiting for the user to confirm.
+struct BlockedExecute: Identifiable, Equatable {
+    let id = UUID()
+    var featureId: Int64
+    var message: String
+}
+
 /// The sheets the main window presents. One at a time.
 enum ActiveSheet: Identifiable, Equatable {
     case newFeature(projectId: Int64?)
@@ -79,6 +86,8 @@ final class AppModel {
     private(set) var lastNoteDates: [Int64: Date] = [:]
     /// The questions still waiting for the user (`FeatureStore.openQuestions`).
     private(set) var openQuestions: [Int64: Note] = [:]
+    /// Which features block which (`FeatureStore.dependencyGraph`).
+    private(set) var dependencies: DependencyGraph = .empty
     /// Every run summed per project, for projects that have any.
     private(set) var projectTotals: [Int64: RunTotals] = [:]
     /// Notes and runs of the single selected feature.
@@ -104,6 +113,7 @@ final class AppModel {
     var searchText = ""
     var activeSheet: ActiveSheet?
     var pendingOverride: ContractOverride?
+    var pendingBlockedExecute: BlockedExecute?
     /// An error to show in an alert.
     var errorMessage: String?
     /// When set, these features count as live instead of asking the coordinator (tests and `-ForemanSimulateLiveness`).
@@ -233,6 +243,8 @@ final class AppModel {
             if notes != lastNoteDates { lastNoteDates = notes }
             let questions = try store.openQuestions()
             if questions != openQuestions { openQuestions = questions }
+            let graph = try store.dependencyGraph()
+            if graph != dependencies { dependencies = graph }
             notifications?.featuresChanged(
                 features, projectNames: projectNames,
                 statusAuthor: { [store] id in try? store.notes(featureId: id).last { $0.kind == .status }?.author })
@@ -517,6 +529,35 @@ final class AppModel {
         setStatus(featureId: featureId, to: .dropped)
     }
 
+    // MARK: - Dependencies
+
+    /// The blockers of an open feature that aren't done (open or dropped), sorted. None for a closed feature.
+    func pendingBlockers(_ featureId: Int64) -> [Int64] {
+        guard let feature = feature(id: featureId), !feature.status.isClosed else { return [] }
+        return dependencies.blockers(of: featureId).filter { dependencies.statuses[$0] != .done }
+    }
+
+    /// Features the user may add as blockers of `featureId`: not done or dropped, not itself or a blocker already,
+    /// and not waiting (directly or not) on it, which would make a loop. In list order.
+    func blockerCandidates(for featureId: Int64) -> [Feature] {
+        let existing = Set(dependencies.blockers(of: featureId))
+        return features.filter { candidate in
+            let id = candidate.key
+            return !candidate.status.isClosed && id != featureId && !existing.contains(id)
+                && !dependencies.wouldCreateCycle(featureId: featureId, blockedBy: id)
+        }
+    }
+
+    func addBlocker(featureId: Int64, blockedBy blocker: Int64) {
+        attempt { try store.addDependency(featureId: featureId, blockedBy: blocker, author: Author.user) }
+        reload()
+    }
+
+    func removeBlocker(featureId: Int64, blockedBy blocker: Int64) {
+        attempt { try store.removeDependency(featureId: featureId, blockedBy: blocker, author: Author.user) }
+        reload()
+    }
+
     func addNote(featureId: Int64, body: String) {
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -568,11 +609,32 @@ final class AppModel {
                 errorMessage = refusal
                 return
             }
+            let blockers = pendingBlockers(id)
+            if !blockers.isEmpty {
+                let list = blockers.map { blocker in
+                    "#\(blocker) (\(dependencies.statuses[blocker]?.title ?? "missing"))"
+                }
+                pendingBlockedExecute = BlockedExecute(
+                    featureId: id,
+                    message: "#\(id) is blocked by \(ListFormatter.localizedString(byJoining: list)), not done yet. "
+                        + "Its session won't have that work. Execute it anyway?")
+                return
+            }
             run { try await $0.execute(featureId: id) }
             return
         }
         guard let plan = attempt({ try coordinator.plan(featureIds: featureIds) }) else { return }
         activeSheet = .bulkExecute(plan)
+    }
+
+    /// Starts a blocked feature the user confirmed (`pendingBlockedExecute`).
+    func confirmBlockedExecute(_ pending: BlockedExecute) {
+        if pendingBlockedExecute == pending { pendingBlockedExecute = nil }
+        if let refusal = executeRefusal(pending.featureId) {
+            errorMessage = refusal
+            return
+        }
+        run { try await $0.execute(featureId: pending.featureId) }
     }
 
     func executeSelection() {

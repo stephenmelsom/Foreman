@@ -22,6 +22,7 @@ struct FeatureListView: View {
                             isQueued: model.isQueued(feature.key),
                             isStalled: model.isStalled(feature),
                             pendingMerge: model.pendingMerge(feature.key),
+                            blockedBy: model.pendingBlockers(feature.key),
                             hasActivity: model.hasRecentActivity(feature.key))
                     }
                 } header: {
@@ -138,6 +139,8 @@ struct FeatureRow: View {
     let isQueued: Bool
     let isStalled: Bool
     var pendingMerge: PendingMerge? = nil
+    /// Blockers that aren't done yet.
+    var blockedBy: [Int64] = []
     let hasActivity: Bool
 
     var body: some View {
@@ -167,6 +170,10 @@ struct FeatureRow: View {
             Spacer(minLength: 4)
             if feature.status == .review, feature.prUrl != nil {
                 PRSignalBadges(signals: feature.prSignals, compact: true)
+            }
+            if !blockedBy.isEmpty {
+                TagBadge.blocked
+                    .help("Waiting on \(BatchPlan.list(blockedBy)). A bulk Execute queues it until they're done.")
             }
             if isLive { TagBadge.live }
             if isQueued { TagBadge.queued }

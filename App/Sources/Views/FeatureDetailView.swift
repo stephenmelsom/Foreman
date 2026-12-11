@@ -87,6 +87,8 @@ struct FeatureDetailView: View {
                 BranchAndPRRows(feature: feature)
             }
 
+            DependenciesSection(model: model, detail: detail)
+
             // The commit closures capture this view's feature id, so a draft committed as the view goes away (the
             // selection moved on) is saved to the feature it was typed into.
             MarkdownEditor(title: "Spec", text: feature.body, placeholder: "Describe the feature in markdown.") {

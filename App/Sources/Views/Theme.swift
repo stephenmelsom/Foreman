@@ -69,6 +69,8 @@ enum Theme {
     static let live = Color.green
     /// Waiting in the Execute queue.
     static let queued = Color.orange
+    /// Waiting on blockers that aren't done.
+    static let blocked = Color.gray
     /// A PR waiting on auto-merge or a merge queue.
     static let merge = Color.purple
     /// In progress, but its session ended.

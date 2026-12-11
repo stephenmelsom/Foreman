@@ -102,8 +102,18 @@ When you notice work that is outside the current feature (a bug elsewhere, a ref
 - `acceptance`: optional criteria.
 - `status`: `idea` (default) if it still needs thought, `ready` if it is specified well enough to execute.
 - `project`: defaults to the repo you're in, worktrees included.
+- `blocked_by`: ids of features that must be done (merged) first. When the follow-up builds on your current work,
+  pass `[$FOREMAN_FEATURE_ID]`: a bulk Execute then holds it in the queue until your PR is merged, so its session
+  starts from code that has your change.
 
 Mention the new feature's id in a note on the current feature if it is related.
+
+## Dependencies
+
+A feature can be **blocked by** other features, in any project. A blocker clears only when it is `done`; one in
+`review` hasn't merged yet. `get_feature` lists `blocked_by` and `blocks`, and `list_features` rows show
+`blocked_by` for blockers not yet done. `list_features` with `unblocked: true` lists only the features that can start.
+Change them with `update_feature`'s `add_blocked_by` / `remove_blocked_by`. A loop is refused.
 
 Ordinary sessions (no `FOREMAN_FEATURE_ID`) can file features too: when the user says "add that to the backlog",
 "file a feature" or "track this in Foreman", call `create_feature` for the current repo. If the repo isn't tracked,
@@ -115,10 +125,10 @@ worktree).
 | tool | use it to |
 |---|---|
 | `list_projects` | see the tracked repos and their feature counts |
-| `list_features` | list features (defaults to the current repo; `status` filters) |
+| `list_features` | list features (defaults to the current repo; `status` and `unblocked` filter) |
 | `get_feature` | read a feature's spec, notes, runs and definition of done |
-| `create_feature` | file new work (`idea` or `ready`) |
-| `update_feature` | change status, fields, `branch`, `pr_url`; `note` explains the change |
+| `create_feature` | file new work (`idea` or `ready`), optionally `blocked_by` other features |
+| `update_feature` | change status, fields, `branch`, `pr_url`, blockers; `note` explains the change |
 | `add_note` | log `progress`, ask a `question`, or leave a `note` |
 | `add_project` | start tracking a repo |
 | `get_project` / `update_project` | a project's settings: definition of done, worktrees, parallel cap. To set a repo up properly, use the `setup` skill (`/foreman:setup`) |

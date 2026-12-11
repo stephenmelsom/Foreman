@@ -79,4 +79,52 @@ import ForemanStore
         #expect(queued.toQueue.count == 1)
         #expect(queued.warnings.isEmpty)
     }
+
+    // MARK: - Dependencies
+
+    @Test func blockedFeaturesQueueWithoutTakingASlot() {
+        // 1 → 2 → 3 is a chain; 4 is free. Alpha's cap is 2.
+        let features: [Feature] = [.make(3), .make(2), .make(1), .make(4)]
+        let graph = DependencyGraph(
+            blockedBy: [2: [1], 3: [2]], statuses: [1: .ready, 2: .ready, 3: .ready, 4: .ready])
+        let plan = BatchPlanner.plan(
+            features: features, projects: projects, liveCountByProject: [:], liveFeatureIds: [], queuedFeatureIds: [],
+            graph: graph)
+        #expect(plan.toStart.map(\.id) == [1, 4], "the waiting ones leave both slots to features that can start")
+        #expect(plan.toQueue.map(\.id) == [3, 2])
+        #expect(plan.waitingOn == [3: [2], 2: [1]])
+        #expect(plan.warnings.isEmpty, "every blocker is in the run")
+    }
+
+    @Test func aDoneBlockerClearsButReviewDoesNot() {
+        let graph = DependencyGraph(blockedBy: [2: [1], 4: [3]], statuses: [1: .done, 3: .review])
+        let plan = BatchPlanner.plan(
+            features: [.make(2), .make(4)], projects: projects, liveCountByProject: [:], liveFeatureIds: [],
+            queuedFeatureIds: [], graph: graph)
+        #expect(plan.toStart.map(\.id) == [2])
+        #expect(plan.toQueue.map(\.id) == [4])
+        #expect(plan.waitingOn == [4: [3]])
+        #expect(plan.warnings.isEmpty, "a blocker in review is on its way")
+    }
+
+    @Test func aDroppedBlockerSkips() {
+        let graph = DependencyGraph(blockedBy: [2: [1, 3]], statuses: [1: .dropped, 3: .ready])
+        let plan = BatchPlanner.plan(
+            features: [.make(2)], projects: projects, liveCountByProject: [:], liveFeatureIds: [], queuedFeatureIds: [],
+            graph: graph)
+        #expect(plan.isEmpty)
+        #expect(plan.skipped.map(\.reason) == [.blockerDropped([1])])
+        #expect(plan.skipped.first?.reason.description == "blocked by dropped #1")
+    }
+
+    @Test func warnsWhenNothingWillClearABlocker() {
+        // 5 waits on 6 (ready, not selected), 7 (queued already), 8 (live) and 9 (idea, not selected).
+        let graph = DependencyGraph(
+            blockedBy: [5: [6, 7, 8, 9]], statuses: [5: .ready, 6: .ready, 7: .ready, 8: .inProgress, 9: .idea])
+        let plan = BatchPlanner.plan(
+            features: [.make(5, "Screen")], projects: projects, liveCountByProject: [:], liveFeatureIds: [8],
+            queuedFeatureIds: [7], graph: graph)
+        #expect(plan.toQueue.map(\.id) == [5])
+        #expect(plan.warnings == ["#5 Screen waits on #6, #9, which aren't selected, running or queued."])
+    }
 }

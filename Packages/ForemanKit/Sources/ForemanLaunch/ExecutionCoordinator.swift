@@ -51,7 +51,8 @@ public enum CoordinatorError: Error, Sendable, Equatable, LocalizedError {
 public enum CoordinatorEvent: Sendable, Equatable {
     /// A queued feature got a free slot and its tab opened.
     case queuedFeatureStarted(featureId: Int64)
-    /// A queued feature couldn't start (Ghostty failed, or the workspace isn't trusted). It has left the queue.
+    /// A queued feature couldn't start (Ghostty failed, the workspace isn't trusted, or a blocker was dropped). It has
+    /// left the queue.
     case launchFailed(featureId: Int64, reason: String)
     /// The feature's session terminal is gone while the feature is still `in_progress` (the run's
     /// `sessionEndedNote` was written). Once per run, even across relaunches.
@@ -223,7 +224,8 @@ public final class ExecutionCoordinator {
             projects: projects,
             liveCountByProject: liveCountByProject(features: all),
             liveFeatureIds: live,
-            queuedFeatureIds: Set(queue))
+            queuedFeatureIds: Set(queue),
+            graph: try store.dependencyGraph())
         for feature in wanted where untrusted.contains(feature.projectId) {
             plan.skipped.append(.init(feature: feature, reason: .untrustedWorkspace))
         }
@@ -656,10 +658,15 @@ public final class ExecutionCoordinator {
     /// Starts queued features, in order, while their project has a free slot. Does nothing while any launch is in
     /// progress. Each one is re-read just before it starts: one that left the queue meanwhile is skipped, and one
     /// that is gone, closed, in review, live or starting is dropped from the queue.
+    ///
+    /// A feature with a blocker that isn't done stays queued, without taking a slot, and starts on the first drain
+    /// after its last blocker is done. One whose blocker was dropped leaves the queue (`launchFailed`). Automatic
+    /// send-backs (`queuedPrompts`) resume work already under way, so dependencies don't hold them.
     private func drainQueue() async {
         guard !queue.isEmpty, starting.isEmpty else { return }
         do {
             let projects = Dictionary(try store.projects().map { ($0.id ?? 0, $0) }, uniquingKeysWith: { a, _ in a })
+            let graph = try store.dependencyGraph()
             for featureId in queue {
                 // Another Execute may have started while the previous one launched.
                 guard starting.isEmpty else { return }
@@ -669,6 +676,17 @@ public final class ExecutionCoordinator {
                 else {
                     removeFromQueue(featureId: featureId)
                     continue
+                }
+                if queuedPrompts[featureId] == nil {
+                    let dropped = graph.droppedBlockers(of: featureId)
+                    if !dropped.isEmpty {
+                        removeFromQueue(featureId: featureId)
+                        let reason = "It is blocked by \(BatchPlan.list(dropped)), which "
+                            + (dropped.count == 1 ? "was" : "were") + " dropped."
+                        onEvent?(.launchFailed(featureId: featureId, reason: reason))
+                        continue
+                    }
+                    if !graph.openBlockers(of: featureId).isEmpty { continue }
                 }
                 if let project = projects[feature.projectId], project.useWorktree, !trustCheck(project.repoPath) {
                     removeFromQueue(featureId: featureId)

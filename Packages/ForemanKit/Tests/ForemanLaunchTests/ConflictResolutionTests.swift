@@ -236,6 +236,24 @@ import ForemanStore
         #expect(try store.runs(featureId: b).count == 2)
         #expect(coordinator.queue.isEmpty)
     }
+
+    /// A queued send-back resumes work already under way: a blocker added since doesn't hold it.
+    @Test func dependenciesDontHoldASendBack() async throws {
+        let p = try project(cap: 1)
+        let a = try await inReview(p, title: "A")
+        let b = try await inReview(p, title: "B")
+        let later = try store.createFeature(projectId: p.id!, title: "Later", status: .idea).id!
+        try store.addDependency(featureId: b, blockedBy: later, author: "user")
+        for id in [a, b] { await conflict(id) }
+        await coordinator.refreshPRStates()
+        #expect(coordinator.queue == [b])
+
+        let aTerminal = try #require(try store.runs(featureId: a).last?.ghosttyTerminalId)
+        await launcher.close(aTerminal)
+        await coordinator.refreshLiveness()
+        #expect(coordinator.queue.isEmpty)
+        #expect(try store.runs(featureId: b).count == 2)
+    }
 }
 
 @MainActor
