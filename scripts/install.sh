@@ -4,6 +4,11 @@
 #
 #   scripts/install.sh            build + install app + plugin
 #   scripts/install.sh --no-plugin
+#
+# Signing: macOS keys privacy grants (Screen Recording, Accessibility, Automation, …) to the app's signature, and every
+# session Foreman starts runs under Foreman, so an ad-hoc signature, which changes with every build, resets those grants
+# for every project on each install. The app is therefore signed with a stable identity: $FOREMAN_SIGN_IDENTITY if set
+# (`-` forces ad-hoc), else the self-signed "Melsom Local Code Signing" when the keychain has it, else ad-hoc.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,6 +19,15 @@ INSTALL_PLUGIN=1
 DERIVED="$ROOT/.build/xcode-release"
 SCRATCH="$ROOT/Packages/ForemanKit/.build/release-install"
 DEST="/Applications/Foreman.app"
+
+LOCAL_IDENTITY="Melsom Local Code Signing"
+if [[ -n "${FOREMAN_SIGN_IDENTITY:-}" ]]; then
+    IDENTITY="$FOREMAN_SIGN_IDENTITY"
+elif security find-identity -p codesigning 2>/dev/null | grep -qF "\"$LOCAL_IDENTITY\""; then
+    IDENTITY="$LOCAL_IDENTITY"
+else
+    IDENTITY="-"
+fi
 
 echo "==> Generating Xcode project"
 xcodegen generate --quiet
@@ -31,8 +45,14 @@ rm -rf "$STAGE" && mkdir -p "$STAGE"
 ditto "$DERIVED/Build/Products/Release/Foreman.app" "$STAGE/Foreman.app"
 mkdir -p "$STAGE/Foreman.app/Contents/Helpers"
 cp "$MCP_BIN" "$STAGE/Foreman.app/Contents/Helpers/foreman-mcp"
-codesign --force --sign - --identifier com.stephenmelsom.foreman.mcp "$STAGE/Foreman.app/Contents/Helpers/foreman-mcp"
-codesign --force --sign - --entitlements App/Foreman.entitlements "$STAGE/Foreman.app"
+if [[ "$IDENTITY" == "-" ]]; then
+    echo "==> Signing ad-hoc (privacy grants won't survive the next install; see the top of this script)"
+else
+    echo "==> Signing with \"$IDENTITY\""
+fi
+codesign --force --sign "$IDENTITY" --identifier com.stephenmelsom.foreman.mcp "$STAGE/Foreman.app/Contents/Helpers/foreman-mcp"
+codesign --force --sign "$IDENTITY" --entitlements App/Foreman.entitlements "$STAGE/Foreman.app"
+codesign --verify --deep --strict "$STAGE/Foreman.app"
 
 if pgrep -xq Foreman; then
     echo "==> Quitting the running Foreman"
