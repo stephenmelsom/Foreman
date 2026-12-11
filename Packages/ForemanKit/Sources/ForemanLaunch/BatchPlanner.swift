@@ -10,6 +10,8 @@ public enum SkipReason: Sendable, Hashable {
     case alreadyQueued
     /// The project uses worktrees and Claude Code doesn't trust its repo yet.
     case untrustedWorkspace
+    /// Blocked by these features, which were dropped: the user decides (remove the dependency, or drop it too).
+    case blockerDropped([Int64])
 
     public var description: String {
         switch self {
@@ -17,6 +19,7 @@ public enum SkipReason: Sendable, Hashable {
         case .closed(let status): "already \(status.title.lowercased())"
         case .alreadyQueued: "already queued"
         case .untrustedWorkspace: "Claude Code doesn't trust this repo yet"
+        case .blockerDropped(let ids): "blocked by dropped \(BatchPlan.list(ids))"
         }
     }
 }
@@ -25,8 +28,10 @@ public enum SkipReason: Sendable, Hashable {
 public struct BatchPlan: Sendable, Hashable {
     /// Start now, in order.
     public var toStart: [Feature]
-    /// Wait for a free slot (`Project.maxParallel`), in order.
+    /// Wait in the queue, in order: for a free slot (`Project.maxParallel`), or for their blockers to be done.
     public var toQueue: [Feature]
+    /// Queued features that wait on blockers (not a slot): feature id → the open blockers' ids.
+    public var waitingOn: [Int64: [Int64]]
     public var skipped: [Skipped]
     /// Human-readable warnings, e.g. a project with `useWorktree` off running several sessions in one checkout.
     public var warnings: [String]
@@ -40,14 +45,23 @@ public struct BatchPlan: Sendable, Hashable {
         }
     }
 
-    public init(toStart: [Feature] = [], toQueue: [Feature] = [], skipped: [Skipped] = [], warnings: [String] = []) {
+    public init(
+        toStart: [Feature] = [], toQueue: [Feature] = [], waitingOn: [Int64: [Int64]] = [:], skipped: [Skipped] = [],
+        warnings: [String] = []
+    ) {
         self.toStart = toStart
         self.toQueue = toQueue
+        self.waitingOn = waitingOn
         self.skipped = skipped
         self.warnings = warnings
     }
 
     public var isEmpty: Bool { toStart.isEmpty && toQueue.isEmpty }
+
+    /// `#3, #4`.
+    public static func list(_ ids: [Int64]) -> String {
+        ids.map { "#\($0)" }.joined(separator: ", ")
+    }
 }
 
 /// Pure planning: which features start, which queue, which are skipped. No I/O.
@@ -58,6 +72,8 @@ public enum BatchPlanner {
     ///   - liveCountByProject: live sessions per project right now.
     ///   - liveFeatureIds: features with a live terminal.
     ///   - queuedFeatureIds: features already in the queue.
+    ///   - graph: which features block which. A feature with an open blocker (not yet done) is queued without taking
+    ///     a slot, to start once its blockers are done; one with a dropped blocker is skipped.
     ///
     /// A feature listed twice is planned once. A project missing from `projects` gets one slot.
     public static func plan(
@@ -65,7 +81,8 @@ public enum BatchPlanner {
         projects: [Int64: Project],
         liveCountByProject: [Int64: Int],
         liveFeatureIds: Set<Int64>,
-        queuedFeatureIds: Set<Int64>
+        queuedFeatureIds: Set<Int64>,
+        graph: DependencyGraph = .empty
     ) -> BatchPlan {
         var plan = BatchPlan()
         var seen: Set<Int64> = []
@@ -85,6 +102,17 @@ public enum BatchPlanner {
             }
             if queuedFeatureIds.contains(id) {
                 plan.skipped.append(.init(feature: feature, reason: .alreadyQueued))
+                continue
+            }
+            let dropped = graph.droppedBlockers(of: id)
+            if !dropped.isEmpty {
+                plan.skipped.append(.init(feature: feature, reason: .blockerDropped(dropped)))
+                continue
+            }
+            let open = graph.openBlockers(of: id)
+            if !open.isEmpty {
+                plan.toQueue.append(feature)
+                plan.waitingOn[id] = open
                 continue
             }
             let projectId = feature.projectId
@@ -111,6 +139,20 @@ public enum BatchPlanner {
             }
         }
         let planned = Set((plan.toStart + plan.toQueue).map { $0.id ?? 0 })
+        // A blocker that nothing will move: not in this run, not running or queued, and not yet worked on.
+        for feature in plan.toQueue {
+            let id = feature.id ?? 0
+            let stuck = (plan.waitingOn[id] ?? []).filter { blocker in
+                guard let status = graph.statuses[blocker], status == .idea || status == .ready else { return false }
+                return !planned.contains(blocker) && !queuedFeatureIds.contains(blocker)
+                    && !liveFeatureIds.contains(blocker)
+            }
+            if !stuck.isEmpty {
+                plan.warnings.append(
+                    "#\(id) \(ClaudeCommand.lineTitle(feature.title)) waits on \(BatchPlan.list(stuck)), which "
+                        + (stuck.count == 1 ? "isn't" : "aren't") + " selected, running or queued.")
+            }
+        }
         var warned: Set<Int64> = []
         for feature in features where feature.status == .idea && planned.contains(feature.id ?? 0) {
             guard warned.insert(feature.id ?? 0).inserted else { continue }

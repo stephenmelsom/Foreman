@@ -475,6 +475,49 @@ public struct Run: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+/// One "blocked by" edge: `featureId` can't start until `blockedBy` is done.
+public struct FeatureDependency: Codable, Sendable, Hashable {
+    public var featureId: Int64
+    public var blockedBy: Int64
+    public var createdAt: Date
+
+    public init(featureId: Int64, blockedBy: Int64, createdAt: Date = Date()) {
+        self.featureId = featureId
+        self.blockedBy = blockedBy
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case featureId = "feature_id"
+        case blockedBy = "blocked_by"
+        case createdAt = "created_at"
+    }
+}
+
+/// A short reference to another feature: enough to list it as a blocker or dependent.
+public struct FeatureRef: Codable, Sendable, Hashable, Identifiable {
+    public var id: Int64
+    public var title: String
+    public var status: FeatureStatus
+    public var projectId: Int64
+
+    public init(id: Int64, title: String, status: FeatureStatus, projectId: Int64) {
+        self.id = id
+        self.title = title
+        self.status = status
+        self.projectId = projectId
+    }
+
+    public init(_ feature: Feature) {
+        self.init(id: feature.id ?? 0, title: feature.title, status: feature.status, projectId: feature.projectId)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, status
+        case projectId = "project_id"
+    }
+}
+
 /// Everything about one feature: what `get_feature` returns and the detail view shows.
 public struct FeatureDetail: Codable, Sendable, Hashable {
     public var feature: Feature
@@ -484,12 +527,21 @@ public struct FeatureDetail: Codable, Sendable, Hashable {
     public var contract: DoneContract
     /// The workflow steps that apply, with whether each is logged.
     public var workflow: [WorkflowStepStatus]
+    /// The features this one waits on, by id.
+    public var blockedBy: [FeatureRef]
+    /// The features waiting on this one, by id.
+    public var blocks: [FeatureRef]
 
-    public init(feature: Feature, project: Project, notes: [Note], runs: [Run]) {
+    public init(
+        feature: Feature, project: Project, notes: [Note], runs: [Run], blockedBy: [FeatureRef] = [],
+        blocks: [FeatureRef] = []
+    ) {
         self.feature = feature
         self.project = project
         self.notes = notes
         self.runs = runs
+        self.blockedBy = blockedBy
+        self.blocks = blocks
         self.contract = DoneContract(project: project, feature: feature)
         self.workflow = Workflow.status(of: contract.steps, notes: notes)
     }
@@ -515,4 +567,8 @@ extension Note: FetchableRecord, MutablePersistableRecord {
 extension Run: FetchableRecord, MutablePersistableRecord {
     public static let databaseTableName = "runs"
     public mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
+}
+
+extension FeatureDependency: FetchableRecord, PersistableRecord {
+    public static let databaseTableName = "feature_dependencies"
 }

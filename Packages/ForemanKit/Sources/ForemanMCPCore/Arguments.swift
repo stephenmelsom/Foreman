@@ -47,6 +47,19 @@ struct Arguments {
         throw ToolError("`\(key)` must be an integer, not \(value.typeName).")
     }
 
+    /// Feature ids: one integer or an array of them. Nil when absent.
+    func ids(_ key: String) throws -> [Int64]? {
+        guard let value = values[key] else { return nil }
+        let items: [JSONValue]
+        if case .array(let array) = value { items = array } else { items = [value] }
+        return try items.map { item in
+            guard let id = try? Arguments(["id": item]).int("id") else {
+                throw ToolError("`\(key)` must be feature ids (integers).")
+            }
+            return id
+        }
+    }
+
     func bool(_ key: String) throws -> Bool? {
         guard let value = values[key] else { return nil }
         switch value {

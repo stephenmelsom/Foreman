@@ -178,6 +178,15 @@ public final class FeatureStore: Sendable {
                 t.add(column: "step_overrides", .text)
             }
         }
+        migrator.registerMigration("v12-feature-dependencies") { db in
+            try db.create(table: "feature_dependencies") { t in
+                t.column("feature_id", .integer).notNull().references("features", onDelete: .cascade)
+                t.column("blocked_by", .integer).notNull().indexed().references("features", onDelete: .cascade)
+                t.column("created_at", .datetime).notNull()
+                t.primaryKey(["feature_id", "blocked_by"])
+                t.check(sql: "feature_id != blocked_by")
+            }
+        }
         return migrator
     }
 
@@ -262,6 +271,7 @@ public final class FeatureStore: Sendable {
         model: String? = nil,
         effort: ClaudeEffort? = nil,
         subagents: SubagentPolicy? = nil,
+        blockedBy: [Int64] = [],
         createdBy: String = "user"
     ) throws -> Feature {
         let now = Date()
@@ -273,6 +283,14 @@ public final class FeatureStore: Sendable {
         return try dbPool.write { db in
             guard try Project.exists(db, key: projectId) else { throw StoreError.noSuchProject(projectId) }
             try feature.insert(db)
+            for blocker in Set(blockedBy).sorted() {
+                // A new feature has no dependents, so it can't close a loop.
+                guard let other = try Feature.fetchOne(db, key: blocker) else { throw StoreError.noSuchFeature(blocker) }
+                try FeatureDependency(featureId: feature.id!, blockedBy: blocker, createdAt: now).insert(db)
+                var note = Note(
+                    featureId: feature.id!, author: createdBy, body: Self.blockedNote(other), createdAt: now)
+                try note.insert(db)
+            }
             return feature
         }
     }
@@ -335,8 +353,79 @@ public final class FeatureStore: Sendable {
             else { return nil }
             let notes = try Note.filter(Column("feature_id") == featureId).order(Column("created_at"), Column("id")).fetchAll(db)
             let runs = try Run.filter(Column("feature_id") == featureId).order(Column("started_at"), Column("id")).fetchAll(db)
-            return FeatureDetail(feature: feature, project: project, notes: notes, runs: runs)
+            let blockedBy = try Feature.fetchAll(
+                db,
+                sql: "SELECT f.* FROM features f JOIN feature_dependencies d ON d.blocked_by = f.id WHERE d.feature_id = ? ORDER BY f.id",
+                arguments: [featureId])
+            let blocks = try Feature.fetchAll(
+                db,
+                sql: "SELECT f.* FROM features f JOIN feature_dependencies d ON d.feature_id = f.id WHERE d.blocked_by = ? ORDER BY f.id",
+                arguments: [featureId])
+            return FeatureDetail(
+                feature: feature, project: project, notes: notes, runs: runs, blockedBy: blockedBy.map(FeatureRef.init),
+                blocks: blocks.map(FeatureRef.init))
         }
+    }
+
+    // MARK: - Dependencies
+
+    /// Every "blocked by" edge, with every feature's status, read together.
+    public func dependencyGraph() throws -> DependencyGraph {
+        try dbPool.read { db in try Self.dependencyGraph(db) }
+    }
+
+    private static func dependencyGraph(_ db: Database) throws -> DependencyGraph {
+        let edges = try FeatureDependency.fetchAll(db).map { (featureId: $0.featureId, blockedBy: $0.blockedBy) }
+        var statuses: [Int64: FeatureStatus] = [:]
+        for row in try Row.fetchAll(db, sql: "SELECT id, status FROM features") {
+            if let id: Int64 = row["id"], let raw: String = row["status"], let status = FeatureStatus(rawValue: raw) {
+                statuses[id] = status
+            }
+        }
+        return DependencyGraph(edges: edges, statuses: statuses)
+    }
+
+    /// Makes feature `featureId` wait on feature `blocker`, and notes it on `featureId` (authored by `author`).
+    /// Adding an edge that exists changes nothing and returns false.
+    ///
+    /// Throws `StoreError.noSuchFeature` if either is missing, `.selfDependency` for a feature blocking itself and
+    /// `.dependencyCycle` if `blocker` already waits (directly or not) on `featureId`. Then nothing is written.
+    @discardableResult
+    public func addDependency(featureId: Int64, blockedBy blocker: Int64, author: String) throws -> Bool {
+        try dbPool.write { db in
+            guard try Feature.exists(db, key: featureId) else { throw StoreError.noSuchFeature(featureId) }
+            guard let other = try Feature.fetchOne(db, key: blocker) else { throw StoreError.noSuchFeature(blocker) }
+            if featureId == blocker { throw StoreError.selfDependency(featureId) }
+            let graph = try Self.dependencyGraph(db)
+            if graph.blockers(of: featureId).contains(blocker) { return false }
+            if graph.wouldCreateCycle(featureId: featureId, blockedBy: blocker) {
+                throw StoreError.dependencyCycle(featureId: featureId, blockedBy: blocker)
+            }
+            try FeatureDependency(featureId: featureId, blockedBy: blocker).insert(db)
+            var note = Note(featureId: featureId, author: author, body: Self.blockedNote(other))
+            try note.insert(db)
+            return true
+        }
+    }
+
+    /// Stops feature `featureId` waiting on feature `blocker`, and notes it. Returns false (writing nothing) if it
+    /// didn't.
+    @discardableResult
+    public func removeDependency(featureId: Int64, blockedBy blocker: Int64, author: String) throws -> Bool {
+        try dbPool.write { db in
+            try db.execute(
+                sql: "DELETE FROM feature_dependencies WHERE feature_id = ? AND blocked_by = ?",
+                arguments: [featureId, blocker])
+            guard db.changesCount > 0 else { return false }
+            let title = try Feature.fetchOne(db, key: blocker).map { " \($0.title)" } ?? ""
+            var note = Note(featureId: featureId, author: author, body: "No longer blocked by #\(blocker)\(title).")
+            try note.insert(db)
+            return true
+        }
+    }
+
+    private static func blockedNote(_ blocker: Feature) -> String {
+        "Blocked by #\(blocker.id ?? 0) \(blocker.title)."
     }
 
     // MARK: - Notes
@@ -603,6 +692,10 @@ public enum StoreError: Error, Sendable, Equatable, LocalizedError {
     case precondition(Int64)
     case noSuchQuestion(Int64)
     case alreadyAnswered(Int64)
+    /// A feature can't block itself.
+    case selfDependency(Int64)
+    /// The blocker already waits, directly or not, on the feature.
+    case dependencyCycle(featureId: Int64, blockedBy: Int64)
 
     public var errorDescription: String? {
         switch self {
@@ -612,6 +705,9 @@ public enum StoreError: Error, Sendable, Equatable, LocalizedError {
         case .precondition(let id): "Feature \(id) changed since it was read; nothing was written."
         case .noSuchQuestion(let id): "No question note with id \(id)."
         case .alreadyAnswered(let id): "Question \(id) has already been answered."
+        case .selfDependency(let id): "Feature \(id) can't block itself."
+        case .dependencyCycle(let id, let blocker):
+            "#\(blocker) already waits on #\(id), directly or through other features: blocking #\(id) on it would make a loop."
         }
     }
 }

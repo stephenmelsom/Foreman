@@ -43,6 +43,10 @@ private let projectProp: JSONValue = [
     "description": "Project id or name. Defaults to the project whose repo contains the current directory (worktrees count).",
 ]
 
+private func idsProp(_ description: String) -> JSONValue {
+    ["type": "array", "items": ["type": "integer"], "description": .string(description)]
+}
+
 private let modelAliases = ClaudeModel.aliases.map { "`\($0)`" }.joined(separator: ", ")
 
 private let efforts = ClaudeEffort.allCases.map(\.rawValue)
@@ -61,9 +65,9 @@ extension ForemanSession {
         ToolSpec(
             name: "list_features",
             description: """
-                List features as compact rows (id, title, status, priority, project, branch, pr_url). \
-                Without `project`, lists the current repo's features, or every project's if the current directory \
-                isn't a tracked repo.
+                List features as compact rows (id, title, status, priority, project, branch, pr_url, and blocked_by: \
+                the blockers not yet done). Without `project`, lists the current repo's features, or every project's \
+                if the current directory isn't a tracked repo.
                 """,
             properties: [
                 "project": projectProp,
@@ -74,20 +78,24 @@ extension ForemanSession {
                     ],
                     "description": "Only features with this status (or any of these statuses).",
                 ],
+                "unblocked": prop(
+                    "boolean", "Only features with no blocker left to finish: every feature they're blocked by is done."),
             ]),
         ToolSpec(
             name: "get_feature",
             description: """
                 Everything about one feature: its spec (body), acceptance criteria, status, branch and PR, model and \
                 effort overrides, the project's name, repo, model and effort, the notes, the runs (with the model and \
-                effort each ran with), the definition of done as markdown, and any workflow steps to run.
+                effort each ran with), the definition of done as markdown, any workflow steps to run, and the features \
+                it is blocked by and blocks.
                 """,
             properties: ["id": idProp]),
         ToolSpec(
             name: "create_feature",
             description: """
                 File a new feature (status idea or ready). Use it for work you discover that is outside the current \
-                feature's scope, instead of widening the scope. Defaults to the current repo's project.
+                feature's scope, instead of widening the scope. Defaults to the current repo's project. If the new work \
+                needs the current feature merged first, pass blocked_by with the current feature's id.
                 """,
             properties: [
                 "title": prop("string", "Short imperative title."),
@@ -102,6 +110,8 @@ extension ForemanSession {
                 "effort": effortProp(
                     "Reasoning effort (`claude --effort`) for this feature's sessions, overriding the project's. Omit to use the project's.",
                     clearable: false),
+                "blocked_by": idsProp(
+                    "Ids of features (any project) that must be done (merged) before this one starts. Bulk Execute holds it in the queue until then."),
             ],
             required: ["title"]),
         ToolSpec(
@@ -109,7 +119,8 @@ extension ForemanSession {
             description: """
                 Change a feature's fields and/or status. Status changes are logged automatically, with `note` \
                 appended. Moving to review or done must satisfy the project's definition of done: for a pr project, \
-                send branch, pr_url and status "review" together in one call once the PR is open.
+                send branch, pr_url and status "review" together in one call once the PR is open. add_blocked_by and \
+                remove_blocked_by change which features it waits on.
                 """,
             properties: [
                 "id": idProp,
@@ -129,6 +140,9 @@ extension ForemanSession {
                 "note": prop(
                     "string",
                     "Why: appended to the status-change note. Without a status change it is added as a plain note."),
+                "add_blocked_by": idsProp(
+                    "Ids of features that must be done (merged) before this one starts. A loop (a blocker already waiting on this feature) is refused."),
+                "remove_blocked_by": idsProp("Ids of features this one should no longer wait on."),
             ]),
         ToolSpec(
             name: "add_note",

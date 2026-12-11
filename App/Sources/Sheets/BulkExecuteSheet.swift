@@ -82,12 +82,15 @@ struct BulkExecuteSheet: View {
                     Section {
                         ForEach(plan.toQueue, id: \.key) { feature in
                             PlanRow(feature: feature, projectName: names[feature.projectId],
-                                reason: settingsSummary(feature))
+                                reason: queueReason(feature))
                         }
                     } header: {
                         Text("Will Queue (\(plan.toQueue.count))")
                     } footer: {
-                        Text("Queued features start as slots free up. The queue lives in the app and is lost if you quit.")
+                        Text(
+                            plan.waitingOn.isEmpty
+                                ? "Queued features start as slots free up. The queue lives in the app and is lost if you quit."
+                                : "Queued features start as slots free up, and once every blocker they wait on is done. The queue lives in the app and is lost if you quit.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -119,6 +122,13 @@ struct BulkExecuteSheet: View {
             }
         }
         .frame(width: 520, height: 560)
+    }
+
+    /// "waits on #3", then the batch settings, if any.
+    private func queueReason(_ feature: Feature) -> String? {
+        let waiting = plan.waitingOn[feature.key].map { "waits on \(BatchPlan.list($0))" }
+        let parts = [waiting, settingsSummary(feature)].compactMap { $0 }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     private var startTitle: String {

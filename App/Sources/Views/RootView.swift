@@ -30,6 +30,12 @@ struct RootView: View {
         } message: { override in
             Text(override.message)
         }
+        .alert("Feature Is Blocked", item: $model.pendingBlockedExecute) { pending in
+            Button("Execute Anyway") { model.confirmBlockedExecute(pending) }
+            Button("Cancel", role: .cancel) {}
+        } message: { pending in
+            Text(pending.message)
+        }
         .alert("Foreman", item: $model.errorMessage) { _ in
             Button("OK", role: .cancel) {}
         } message: { message in

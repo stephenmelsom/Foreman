@@ -12,7 +12,9 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
   - `ForemanStore`: the GRDB models (`Project`, `Feature`, `Note`, `Run`), migrations, `FeatureStore`,
     `DoneContract` and `ChangeWatcher`. `SessionSettings` + `SettingLayers` hold the per-session settings (model,
     effort, `SubagentPolicy`) and their layering, feature > batch > project > global. Add new per-session settings
-    there. `CustomAgents` validates a project's `--agents` JSON. Database: `DatabaseLocation.path()`, which is
+    there. `CustomAgents` validates a project's `--agents` JSON. `DependencyGraph` (from
+    `FeatureStore.dependencyGraph()`, table `feature_dependencies`) says which features block which: a blocker clears
+    only when it is `done`, and a dropped one never does. Database: `DatabaseLocation.path()`, which is
     `$FOREMAN_DB` or `~/Library/Application Support/Foreman/foreman.db`.
   - `ForemanLaunch`:
     - `ClaudeCommand` builds the claude command lines. `AgentCatalog` lists the subagent types Foreman knows (built-in,
@@ -21,7 +23,9 @@ sessions read and write the same database through the `foreman` plugin's MCP ser
       config `TmuxConfig`) and shows them through one viewer tab; `GhosttyLauncher` drives Ghostty over AppleScript
       (tabs, and the viewer); `RoutingLauncher` sends new sessions to the one Settings pick and everything else by
       terminal id (`foreman-<id>` is tmux, a UUID is Ghostty). `TerminalLauncher.close` ends a session (tmux only).
-    - `BatchPlanner` decides what a bulk Execute starts, queues or skips.
+    - `BatchPlanner` decides what a bulk Execute starts, queues or skips. A feature with blockers not yet done is
+      queued without taking a slot, and `ExecutionCoordinator.drainQueue` starts it once they are (send-back resumes
+      aren't held).
     - `GitHubCLIStatusChecker` (`PRStatusChecker`) reads PR state, checks rollup, review decision, mergeability and
       base branch through `gh` (counting checks with `GitHubCLIMerger.checks`). `ExecutionCoordinator.refreshPRStates`
       stores them on the feature and notes a transition to failing checks, changes requested or conflicts once
